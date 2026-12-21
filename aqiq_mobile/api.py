@@ -139,13 +139,15 @@ def _bio_status():
 
 @frappe.whitelist()
 def boot():
+	from aqiq_mobile import session
+
+	session.check()  # fresh sign-in + idle / max-age limits
 	user = frappe.session.user
-	if user == "Guest":
-		frappe.throw(_("Please log in"), frappe.AuthenticationError)
 	roles = _roles()
 	company = _company()
 	emp = _employee()
 	return {
+		"session": session.info(),
 		"user": user,
 		"full_name": get_fullname(user),
 		"user_image": frappe.db.get_value("User", user, "user_image"),

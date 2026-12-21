@@ -88,6 +88,9 @@ def _mark_unlocked():
 
 def guard():
 	"""Call at the start of every Aqiq Pulse API method that returns or changes data."""
+	from aqiq_mobile import session
+
+	session.check()  # banking-style expiry (idle / max age / fresh sign-in)
 	user = frappe.session.user
 	if user == "Guest" or not lock_required(user):
 		return
@@ -148,6 +151,29 @@ def _device_label():
 		if token in ua:
 			return label
 	return "Phone"
+
+
+def _check_assertion(device, a, challenge, user):
+	"""Verify a WebAuthn assertion from an enrolled phone; raises on any failure."""
+	client_raw = _check_client_data(a.get("clientDataJSON"), "webauthn.get", challenge)
+	auth_data = b64u_dec(a.get("authenticatorData"))
+	if len(auth_data) < 37:
+		frappe.throw(_("Biometric check failed."))
+	_origin_url, host = _origin()
+	if auth_data[:32] != hashlib.sha256(host.encode()).digest():
+		frappe.throw(_("Biometric check failed (wrong site)."))
+	flags = auth_data[32]
+	if not (flags & 0x01) or not (flags & 0x04):
+		frappe.throw(_("Fingerprint / face verification is required."))
+	sign_count = int.from_bytes(auth_data[33:37], "big")
+
+	signed = auth_data + hashlib.sha256(client_raw).digest()
+	if not _verify_signature(device.public_key, device.algorithm, signed, b64u_dec(a.get("signature"))):
+		frappe.throw(_("Biometric check failed (signature)."))
+	if sign_count and device.sign_count and sign_count <= cint(device.sign_count):
+		frappe.log_error(title="Aqiq Pulse: possible cloned passkey", message=f"{user} {device.name}")
+		frappe.throw(_("Biometric check failed. Please enrol this phone again."))
+	frappe.db.set_value(DOCTYPE, device.name, {"sign_count": sign_count, "last_used": now_datetime()}, update_modified=False)
 
 
 # --------------------------------------------------------------------------- endpoints
@@ -254,26 +280,7 @@ def verify(assertion):
 	if not device:
 		frappe.throw(_("This phone isn't enrolled for your account."))
 
-	client_raw = _check_client_data(a.get("clientDataJSON"), "webauthn.get", _take_challenge("auth"))
-	auth_data = b64u_dec(a.get("authenticatorData"))
-	if len(auth_data) < 37:
-		frappe.throw(_("Biometric check failed."))
-	_origin_url, host = _origin()
-	if auth_data[:32] != hashlib.sha256(host.encode()).digest():
-		frappe.throw(_("Biometric check failed (wrong site)."))
-	flags = auth_data[32]
-	if not (flags & 0x01) or not (flags & 0x04):
-		frappe.throw(_("Fingerprint / face verification is required."))
-	sign_count = int.from_bytes(auth_data[33:37], "big")
-
-	signed = auth_data + hashlib.sha256(client_raw).digest()
-	if not _verify_signature(device.public_key, device.algorithm, signed, b64u_dec(a.get("signature"))):
-		frappe.throw(_("Biometric check failed (signature)."))
-	if sign_count and device.sign_count and sign_count <= cint(device.sign_count):
-		frappe.log_error(title="Aqiq Pulse: possible cloned passkey", message=f"{user} {device.name}")
-		frappe.throw(_("Biometric check failed. Please enrol this phone again."))
-
-	frappe.db.set_value(DOCTYPE, device.name, {"sign_count": sign_count, "last_used": now_datetime()}, update_modified=False)
+	_check_assertion(device, a, _take_challenge("auth"), user)
 	_mark_unlocked()
 	return {"ok": True}
 
@@ -294,3 +301,53 @@ def remove_device(name, password):
 		frappe.throw(_("Not your device."), frappe.PermissionError)
 	frappe.delete_doc(DOCTYPE, name, ignore_permissions=True)
 	return {"ok": True, "required": lock_required(user)}
+
+
+# --------------------------------------------------------------------------- sign in with fingerprint
+# The sign-in screen offers this on a phone that is already enrolled. The phone remembers
+# which account it is enrolled for; the server only signs in after verifying a signature
+# made by that phone's secure chip after a fingerprint / face check.
+
+from frappe.rate_limiter import rate_limit  # noqa: E402
+
+
+def _login_device(user, credential_id):
+	if not user or not credential_id:
+		return None
+	if not frappe.db.get_value("User", user, "enabled"):
+		return None
+	return next((d for d in _devices(user) if d.credential_id == credential_id), None)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=20, seconds=600)
+def login_options(user, credential_id):
+	device = _login_device(user, credential_id)
+	if not device:
+		frappe.throw(_("Fingerprint sign-in isn't set up on this phone. Please use your password."))
+	ch = b64u_enc(secrets.token_bytes(32))
+	frappe.cache.set_value(f"aqiq_bio_ch:login:{user}:{credential_id}", ch, expires_in_sec=CHALLENGE_TTL)
+	_origin_url, host = _origin()
+	return {"challenge": ch, "rpId": host, "allowCredentials": [{"type": "public-key", "id": credential_id}],
+		"userVerification": "required", "timeout": 60000}
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=10, seconds=600)
+def login_verify(user, assertion):
+	a = json.loads(assertion) if isinstance(assertion, str) else assertion
+	device = _login_device(user, a.get("id"))
+	if not device:
+		frappe.throw(_("Fingerprint sign-in isn't set up on this phone. Please use your password."))
+	key = f"aqiq_bio_ch:login:{user}:{a.get('id')}"
+	ch = frappe.cache.get_value(key)
+	frappe.cache.delete_value(key)
+	if not ch:
+		frappe.throw(_("The request expired. Please try again."))
+	_check_assertion(device, a, ch, user)
+
+	frappe.local.login_manager.login_as(user)
+	from aqiq_mobile import session
+
+	session.on_session_creation()
+	return {"ok": True}

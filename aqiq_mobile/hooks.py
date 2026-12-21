@@ -20,3 +20,6 @@ standard_navbar_items = [
 # Creates the "Jawhar AI User" role (who may use the AI assistant)
 after_install = "aqiq_mobile.setup.after_install"
 after_migrate = "aqiq_mobile.setup.ensure_roles"
+
+# banking-style session expiry: remember when each login session was created
+on_session_creation = "aqiq_mobile.session.on_session_creation"

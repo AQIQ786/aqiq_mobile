@@ -82,14 +82,15 @@
     try { res = await fetch(url, init); } catch (e) { throw new Error("No connection. Check your internet and try again."); }
     let body = null;
     try { body = await res.json(); } catch (e) { /* not json */ }
-    if (res.status === 401 || res.status === 403 && body && /Login|Authentication/i.test(body.exc_type || "")) {
-      location.href = "/login?redirect-to=/m"; throw new Error("Please log in");
+    if (res.status === 401 || (body && /SessionExpired|AuthenticationError/.test(body.exc_type || "")) || (res.status === 403 && body && /Login|Authentication/i.test(body.exc_type || ""))) {
+      signOutTo("expired", true); throw new Error("Your session has ended. Please sign in again.");
     }
     if (res.status === 423 || (body && body.exc_type === "BiometricRequired")) {
       showLock();
       throw new Error("Unlock with your fingerprint or face to continue.");
     }
     if (!res.ok) throw new Error(parseError(body, res.status));
+    S.lastServer = Date.now();
     return body ? body.message : null;
   }
 
@@ -308,7 +309,7 @@
       <p class="note">Aqiq Pulse v${esc(CFG.version || "")}</p>`, (el, close) => {
       $("[data-logout]", el).onclick = async () => {
         try { await fetch("/api/method/logout", { credentials: "same-origin" }); } catch (e) { /* ignore */ }
-        location.href = "/login?redirect-to=/m";
+        location.href = "/m";
       };
       const en = $("[data-enrol]", el);
       if (en) en.onclick = async () => { close(); await enrollThisPhone(); };
@@ -342,7 +343,7 @@
     const install = S.deferredInstall ? `<div class="card install"><div class="main"><b>Install Aqiq on this phone</b>Opens full screen from your home screen.</div><button class="btn" data-install>Install</button></div>` : "";
 
     swap(`<header class="top home-top"><div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px">${brandMark()}<h1 class="brand-name">${esc(b.company || CFG.company || "Aqiq")}</h1></div><button class="avatar" data-profile>${b.user_image ? `<img src="${esc(b.user_image)}" alt="">` : esc(initials(b.full_name))}</button></header>
-      <div class="hero"><div class="stripes"></div><div class="hello">${greeting()}, ${esc(first)}</div><div class="date">${esc(dateStr)}</div></div>
+      <div class="hero"><div class="stripes"></div><div class="hello">${greeting()}, ${esc(first)}</div><div class="date">${esc(dateStr)}</div><div class="orn"><i></i></div></div>
       <main>${quick}${install}<div id="dash"></div><div id="home-more"></div></main>${tabs("home")}`);
     $("[data-profile]").onclick = profileSheet;
     const ib = $("[data-install]");
@@ -956,7 +957,7 @@
       await call("bio.register", { password: pw, credential: {
         id: cred.id, clientDataJSON: B64.enc(r.clientDataJSON), publicKey: B64.enc(pk), alg: r.getPublicKeyAlgorithm(),
       } }, true);
-      try { localStorage.setItem("aqiq_bio_cred", cred.id); } catch (e) { /* ignore */ }
+      try { localStorage.setItem("aqiq_bio_cred", cred.id); localStorage.setItem("aqiq_bio_user", S.boot.user); } catch (e) { /* ignore */ }
       S.boot.bio = await call("bio.status");
       buzz([10, 40, 10]);
       toast("Fingerprint / Face ID lock is on for this phone", "ok");
@@ -982,7 +983,7 @@
       } }, true);
       S.boot.bio.unlocked = true;
       S.lastActive = Date.now();
-      try { localStorage.setItem("aqiq_bio_cred", a.id); } catch (e) { /* ignore */ }
+      try { localStorage.setItem("aqiq_bio_cred", a.id); localStorage.setItem("aqiq_bio_user", S.boot.user); } catch (e) { /* ignore */ }
       buzz([8, 30, 8]);
       return true;
     } catch (e) {
@@ -1001,7 +1002,7 @@
     el.className = "lock";
     el.innerHTML = `<div class="lock-stripes"></div>
       <div class="lock-in"><img class="lock-mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-app-icon.svg" alt="Aqiq Pulse">
-        <div class="lock-hello">${esc(greeting())}, ${esc(String(b.full_name || "").split(" ")[0])}</div>
+        <div class="lock-hello">${esc(greeting())}, ${esc(String(b.full_name || "").split(" ")[0])}</div><div class="orn" style="width:240px"><i></i></div>
         <button class="lock-fp" id="lock-go" aria-label="Unlock">${FP}</button>
         <div class="lock-title">${policyNoDevice ? "Set up fingerprint / Face ID" : "Unlock Aqiq Pulse"}</div>
         <div class="lock-msg" id="lock-msg">${policyNoDevice ? "Your company requires biometric unlock. It takes a few seconds." : "Use your fingerprint or face to continue."}</div>
@@ -1023,7 +1024,7 @@
     };
     $("#lock-go").onclick = go;
     $("#lock-enrol").onclick = async () => { if (await enrollThisPhone()) done(); };
-    $("#lock-out").onclick = async () => { try { await fetch("/api/method/logout", { credentials: "same-origin" }); } catch (e) { /* ignore */ } location.href = "/login?redirect-to=/m"; };
+    $("#lock-out").onclick = async () => { try { await fetch("/api/method/logout", { credentials: "same-origin" }); } catch (e) { /* ignore */ } location.href = "/m"; };
     if (!policyNoDevice) setTimeout(go, 450);
   }
 
@@ -1085,13 +1086,77 @@
   // ------------------------------------------------------------------ start
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.deferredInstall = e; if ((location.hash || "#/home").startsWith("#/home")) route(); });
   window.addEventListener("hashchange", route);
-  // Re-lock when the app comes back after a while in the background.
+  // ------------------------------------------------------------------ banking-style session expiry
+  // Signed out when: the app is closed · it stays in the background too long · no use for the
+  // idle limit (with a 30-second warning) · the session reaches its maximum age. The server
+  // enforces the same limits; this side just makes it prompt and friendly.
+  function endSessionBeacon() {
+    try {
+      const fd = new FormData(); fd.append("csrf_token", CFG.csrf || "");
+      if (!(navigator.sendBeacon && navigator.sendBeacon("/api/method/aqiq_mobile.session.end", fd))) {
+        fetch("/api/method/aqiq_mobile.session.end", { method: "POST", body: fd, credentials: "same-origin", keepalive: true }).catch(() => {});
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function signOutTo(reason, already) {
+    if (S.signingOut) return; S.signingOut = true;
+    if (!already) endSessionBeacon();
+    setTimeout(() => location.replace("/m?signed_out=" + encodeURIComponent(reason || "")), already ? 0 : 150);
+  }
+  function sessLimits() {
+    const x = (S.boot && S.boot.session) || {};
+    return { idle: (x.idle_seconds || 300) * 1000, bg: (x.background_seconds != null ? x.background_seconds : 30) * 1000, max: (x.max_seconds || 3600) * 1000 };
+  }
+  function markActive() {
+    S.lastActive = Date.now();
+    // keep the server's idle clock in step while the user is reading/typing without loading anything
+    if (S.boot && !S.warnOpen && Date.now() - (S.lastServer || 0) > 120000 && !S.pinging) {
+      S.pinging = true; call("session.ping", {}, true).then((i) => { if (i) S.boot.session = i; }).catch(() => {}).finally(() => { S.pinging = false; });
+    }
+  }
+  ["pointerdown", "keydown", "touchstart", "scroll"].forEach((ev) => document.addEventListener(ev, markActive, { passive: true, capture: true }));
+
+  function showExpiryWarning() {
+    if (S.warnOpen) return; S.warnOpen = true;
+    let left = 30, timer = null;
+    const close = sheet(`<div class="expire"><div class="ring"><b id="exp-n">30</b><small>sec</small></div>
+      <h3>Still there?</h3><p>For your security you'll be signed out soon because the app hasn't been used.</p>
+      <div class="btns"><button class="btn" id="exp-stay">Stay signed in</button><button class="btn line" id="exp-out">Sign out</button></div></div>`, (el, done) => {
+      const n = el.querySelector("#exp-n");
+      timer = setInterval(() => { left -= 1; if (n) n.textContent = String(Math.max(0, left)); if (left <= 0) { clearInterval(timer); signOutTo("idle"); } }, 1000);
+      el.querySelector("#exp-stay").onclick = async () => {
+        clearInterval(timer); S.warnOpen = false; S.lastActive = Date.now(); done();
+        try { const i = await call("session.ping", {}, true); if (i) S.boot.session = i; } catch (e) { /* call() handles expiry */ }
+      };
+      el.querySelector("#exp-out").onclick = () => { clearInterval(timer); signOutTo("manual"); };
+    });
+    S.closeWarn = () => { clearInterval(timer); S.warnOpen = false; close(); };
+  }
+  setInterval(() => {
+    if (!S.boot || S.signingOut || document.hidden) return;
+    const L = sessLimits(), idle = Date.now() - (S.lastActive || Date.now());
+    if (idle > L.idle) return signOutTo("idle");
+    if (idle > L.idle - 30000) showExpiryWarning();
+    if (S.sessStart && Date.now() - S.sessStart > L.max) signOutTo("max");
+  }, 1000);
+
   document.addEventListener("visibilitychange", () => {
-    const b = S.boot && S.boot.bio;
-    if (!b || !b.required) return;
-    if (document.hidden) { S.hiddenAt = Date.now(); return; }
-    if (S.hiddenAt && Date.now() - S.hiddenAt > 5 * 60 * 1000) showLock();
+    if (!S.boot || S.signingOut) return;
+    if (document.hidden) {
+      S.hiddenAt = Date.now();
+      if (sessLimits().bg === 0) signOutTo("background");
+      return;
+    }
+    const away = S.hiddenAt ? Date.now() - S.hiddenAt : 0;
+    S.hiddenAt = 0;
+    if (away > sessLimits().bg) return signOutTo("background");
+    if (away > sessLimits().idle) return signOutTo("idle");
+    S.lastActive = Date.now();
   });
+  // app closed / swiped away / page unloaded → end the session immediately
+  window.addEventListener("pagehide", () => { if (S.boot && !S.signingOut) { endSessionBeacon(); S.ended = true; } });
+  // a page restored from the browser's back/forward cache must not reuse the ended session
+  window.addEventListener("pageshow", (e) => { if (e.persisted && (S.ended || S.boot)) location.replace("/m?signed_out=expired"); });
 
   async function start() {
     try {
@@ -1106,6 +1171,7 @@
       if (can("approve") || can("expenses")) loadApprovals().then(refreshBadges).catch(() => {});
     };
     S.lastActive = Date.now();
+    S.sessStart = Date.now() - Math.max(0, ((S.boot.session && S.boot.session.max_seconds) || 3600) - ((S.boot.session && S.boot.session.expires_in) || 3600)) * 1000;
     if (bioNeeded()) showLock(enter); else enter();
   }
 
