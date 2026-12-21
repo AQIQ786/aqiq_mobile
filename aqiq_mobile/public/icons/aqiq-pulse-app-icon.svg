@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+  <linearGradient id="bga" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#0b2a4a"/><stop offset=".55" stop-color="#0c4f8c"/><stop offset="1" stop-color="#1d8fd8"/>
+  </linearGradient>
+  <linearGradient id="crowna" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe0f2"/>
+  </linearGradient>
+  <linearGradient id="pava" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#69a6da"/><stop offset="1" stop-color="#0070ba"/>
+  </linearGradient>
+  <linearGradient id="pulsea" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#2cc3bd" stop-opacity="0"/><stop offset=".18" stop-color="#2cc3bd"/><stop offset=".5" stop-color="#ffffff"/><stop offset=".82" stop-color="#2cc3bd"/><stop offset="1" stop-color="#2cc3bd" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="glowa" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="14" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <filter id="shadowa" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#021428" flood-opacity=".45"/></filter>
+  <clipPath id="clipa"><rect width="1024" height="1024" rx="230"/></clipPath>
+</defs>
+<g clip-path="url(#clipa)">
+  <rect width="1024" height="1024" fill="url(#bga)"/>
+  <polygon points="640,0 676,0 916,1024 880,1024" fill="#cfe0f2" fill-opacity="0.22"/>
+  <polygon points="704,0 766,0 1006,1024 944,1024" fill="#69a6da" fill-opacity="0.28"/>
+  <g filter="url(#shadowa)">
+    <polygon points="212,430 322,300 392,430" fill="url(#crowna)" fill-opacity=".97" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="322,300 512,300 392,430" fill="#ffffff" fill-opacity=".78" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="512,300 632,430 392,430" fill="url(#crowna)" fill-opacity=".9" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="512,300 702,300 632,430" fill="#ffffff" fill-opacity=".66" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="702,300 812,430 632,430" fill="url(#crowna)" fill-opacity=".85" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="212,430 392,430 512,812" fill="url(#pava)" fill-opacity=".95" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="392,430 632,430 512,812" fill="#cfe0f2" fill-opacity=".92" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="632,430 812,430 512,812" fill="url(#pava)" fill-opacity=".78" stroke="#0b2a4a" stroke-opacity=".18" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+    <path d="M742 236 l10 30 30 10 -30 10 -10 30 -10 -30 -30 -10 30 -10z" fill="#ffffff"/>
+    <path d="M300 250 l6 16 16 6 -16 6 -6 16 -6 -16 -16 -6 16 -6z" fill="#ffffff" fill-opacity=".8"/>
+  <path d="M120 600 H352 L392 540 L440 690 L500 448 L552 640 L584 600 H904" fill="none" stroke="#2cc3bd" stroke-opacity=".55" stroke-width="52" stroke-linecap="round" stroke-linejoin="round" filter="url(#glowa)"/>
+  <path d="M120 600 H352 L392 540 L440 690 L500 448 L552 640 L584 600 H904" fill="none" stroke="url(#pulsea)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="500" cy="448" r="16" fill="#ffffff"/>
+</g>
+</svg>

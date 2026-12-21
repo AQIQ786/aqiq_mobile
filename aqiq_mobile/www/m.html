@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0070ba">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Aqiq Pulse">
+<title>Aqiq Pulse</title>
+<link rel="manifest" href="/assets/aqiq_mobile/manifest.json">
+<link rel="icon" href="/assets/aqiq_mobile/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/assets/aqiq_mobile/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/aqiq_mobile/css/mobile.css?v={{ app_version }}">
+</head>
+<body>
+<div id="app">
+  <div class="splash"><img class="splash-mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-app-icon.svg" alt="Aqiq Pulse"><div class="splash-name"><span>Aqiq <b>Pulse</b></span><svg viewBox="0 0 120 24" class="pulse-line"><path d="M0 12h34l6-9 8 18 7-14 5 5h60"/></svg></div><div class="spin"></div><div class="splash-stripes"></div></div>
+</div>
+<script>
+  window.AQIQ = {
+    csrf: "{{ csrf_token }}",
+    version: "{{ app_version }}",
+    company: {{ company_name | tojson }},
+    logo: {{ company_logo | tojson }}
+  };
+</script>
+<script src="/assets/aqiq_mobile/js/mobile.js?v={{ app_version }}"></script>
+</body>
+</html>

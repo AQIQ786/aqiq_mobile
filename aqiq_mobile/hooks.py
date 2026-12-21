@@ -1,0 +1,22 @@
+app_name = "aqiq_mobile"
+app_title = "Aqiq Pulse"
+app_publisher = "Aqiq Solutions Limited"
+app_description = "Mobile app for ERPNext: expenses, approvals, staff self-service, sales and directors' dashboard"
+app_email = "info@aqiqsolutions.com"
+app_license = "MIT"
+required_apps = ["frappe", "erpnext"]
+
+# The mobile app is served at /m (aqiq_mobile/www/m.html).
+# Desk users get an "Aqiq Pulse (mobile)" link in the user dropdown menu.
+standard_navbar_items = [
+	{
+		"item_label": "Aqiq Pulse (mobile)",
+		"item_type": "Route",
+		"route": "/m",
+		"is_standard": 1,
+	},
+]
+
+# Creates the "Jawhar AI User" role (who may use the AI assistant)
+after_install = "aqiq_mobile.setup.after_install"
+after_migrate = "aqiq_mobile.setup.ensure_roles"

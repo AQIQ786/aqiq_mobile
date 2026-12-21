@@ -1,0 +1,35 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-20 23:40:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["user", "device_name", "enabled", "column_break_1", "last_used", "sign_count", "section_key", "credential_id", "public_key", "algorithm"],
+ "fields": [
+  {"fieldname": "user", "fieldtype": "Link", "in_list_view": 1, "in_standard_filter": 1, "label": "User", "options": "User", "reqd": 1, "read_only": 1},
+  {"fieldname": "device_name", "fieldtype": "Data", "in_list_view": 1, "label": "Device", "read_only": 1},
+  {"default": "1", "fieldname": "enabled", "fieldtype": "Check", "in_list_view": 1, "label": "Enabled"},
+  {"fieldname": "column_break_1", "fieldtype": "Column Break"},
+  {"fieldname": "last_used", "fieldtype": "Datetime", "in_list_view": 1, "label": "Last Used", "read_only": 1},
+  {"default": "0", "fieldname": "sign_count", "fieldtype": "Int", "label": "Sign Count", "read_only": 1},
+  {"collapsible": 1, "fieldname": "section_key", "fieldtype": "Section Break", "label": "Key"},
+  {"fieldname": "credential_id", "fieldtype": "Data", "label": "Credential ID", "length": 512, "read_only": 1, "unique": 1},
+  {"fieldname": "public_key", "fieldtype": "Long Text", "label": "Public Key (SPKI, base64url)", "read_only": 1},
+  {"fieldname": "algorithm", "fieldtype": "Int", "label": "COSE Algorithm", "read_only": 1}
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-20 23:40:00.000000",
+ "modified_by": "Administrator",
+ "module": "Aqiq Mobile",
+ "name": "Aqiq Pulse Device",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 0, "delete": 1, "email": 0, "export": 1, "print": 0, "read": 1, "report": 1, "role": "System Manager", "share": 0, "write": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "device_name",
+ "track_changes": 1
+}

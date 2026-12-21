@@ -1,0 +1,23 @@
+{
+  "name": "Aqiq Pulse",
+  "short_name": "Aqiq Pulse",
+  "description": "Aqiq Solutions on the go with Jawhar AI: expenses, approvals, check-in, leave, payslips, sales and directors' dashboard for Aqiq Solutions ERPNext",
+  "id": "/m",
+  "start_url": "/m",
+  "scope": "/m",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#0070ba",
+  "icons": [
+    { "src": "/assets/aqiq_mobile/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/aqiq_mobile/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/aqiq_mobile/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "New expense", "url": "/m#/expenses/new", "icons": [{ "src": "/assets/aqiq_mobile/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Approvals", "url": "/m#/approvals", "icons": [{ "src": "/assets/aqiq_mobile/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Check in", "url": "/m#/hr", "icons": [{ "src": "/assets/aqiq_mobile/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Ask Jawhar", "url": "/m#/home?ai=1", "icons": [{ "src": "/assets/aqiq_mobile/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
