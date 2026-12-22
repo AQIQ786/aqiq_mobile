@@ -1,10 +1,12 @@
 /* Aqiq Pulse service worker: caches the app's static files so it opens fast,
    and shows a friendly page when the phone is offline. Data is always live. */
-const CACHE = "aqiq-pulse-v3.0.0";
+const CACHE = "aqiq-pulse-v4.0.1";
 const SHELL = [
   "/assets/aqiq_mobile/css/mobile.css",
   "/assets/aqiq_mobile/js/mobile.js",
   "/assets/aqiq_mobile/icons/icon-192.png",
+  "/assets/aqiq_mobile/icons/aqiq-pulse-mark-animated.svg",
+  "/assets/aqiq_mobile/icons/aqiq-pulse-mark.svg",
   "/assets/aqiq_mobile/manifest.json",
 ];
 const OFFLINE = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title>

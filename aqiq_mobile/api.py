@@ -1,9 +1,9 @@
 """Server API for the Aqiq mobile app (/m).
 
 Every method runs as the logged-in user, so ERPNext's own role permissions
-decide what each person can see and do. The app only ever creates DRAFTS;
-posting happens through the normal workflow (Approve) or by an authorised
-user, never silently from the phone.
+decide what each person can see and do. The app creates DRAFTS; posting happens
+through the normal workflow or when a manager approves. The one exception is a
+POS sale (pos.py), which the cashier posts at once.
 """
 
 import base64
@@ -82,7 +82,7 @@ def _parse(data):
 	return frappe._dict(data or {})
 
 
-def _attach(doctype, name, file_name, file_data):
+def _attach(doctype, name, file_name, file_data, ignore_permissions=False):
 	"""Attach a base64 (or data-URL) file to a document as a private file."""
 	if not file_data:
 		return None
@@ -101,7 +101,7 @@ def _attach(doctype, name, file_name, file_data):
 			"content": content,
 		}
 	)
-	f.save()
+	f.save(ignore_permissions=ignore_permissions)
 	return f.file_url
 
 
@@ -139,7 +139,7 @@ def _bio_status():
 
 @frappe.whitelist()
 def boot():
-	from aqiq_mobile import session
+	from aqiq_mobile import crm, pos, selling, session
 
 	session.check()  # fresh sign-in + idle / max-age limits
 	user = frappe.session.user
@@ -165,10 +165,15 @@ def boot():
 		"bio": _bio_status(),
 		"can": {
 			"dashboard": bool(roles & DIRECTOR_ROLES),
-			"approve": bool(roles & APPROVER_ROLES),
+			"approve": bool(roles & (APPROVER_ROLES | selling.MANAGER_ROLES)),
 			"expenses": bool(roles & EXPENSE_ROLES),
 			"sales": bool(roles & SALES_ROLES),
 			"hr": bool(emp),
+			"crm": bool(roles & SALES_ROLES) and frappe.has_permission("Lead", "read"),
+			"team": bool(roles & crm.TEAM_ROLES),
+			"invoice": bool(roles & SALES_ROLES) and frappe.has_permission("Sales Invoice", "create"),
+			"delivery": bool(roles & SALES_ROLES) and frappe.has_permission("Delivery Note", "create"),
+			"pos": pos.allowed(),
 		},
 	}
 
@@ -354,6 +359,9 @@ def _pending(limit=100):
 			actions = list(dict.fromkeys(a for a in actions if a))
 			if actions:
 				out.append(_summary(doc, wf.workflow_state_field, actions))
+	from aqiq_mobile import selling
+
+	out.extend(selling.pending_drafts())  # draft quotations, orders, invoices and delivery notes for a manager
 	return out
 
 
@@ -368,6 +376,12 @@ def apply_action(doctype, name, action):
 	_guard()
 	from frappe.model.workflow import apply_workflow, get_workflow_name
 
+	from aqiq_mobile import selling
+
+	if doctype in selling.SALES_DOCS and not selling.has_workflow(doctype):
+		if action != "Approve":
+			frappe.throw(_("Invalid action"))
+		return selling.approve_draft(doctype, name)
 	doc = frappe.get_doc(doctype, name)
 	doc = apply_workflow(doc, action)
 	state_field = frappe.db.get_value("Workflow", get_workflow_name(doctype), "workflow_state_field")

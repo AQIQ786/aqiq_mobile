@@ -14,7 +14,7 @@ Managers can use the assistant; it still follows their other ERPNext permissions
 Setup (on the server, never on phones):
     bench --site <site> set-config anthropic_api_key "sk-ant-..."
 Optional:
-    bench --site <site> set-config aqiq_ai_model "claude-sonnet-5-5"
+    bench --site <site> set-config aqiq_ai_model "claude-sonnet-5-6"
     bench --site <site> set-config aqiq_ai_hourly_limit 60
 """
 
@@ -35,7 +35,7 @@ ASSISTANT_NAME = "Jawhar"
 APP_NAME = "Aqiq Pulse"
 API_URL = "https://api.anthropic.com/v1/messages"
 API_VERSION = "2023-06-01"
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"
 MAX_TOOL_ROUNDS = 6
 MAX_HISTORY = 20
 PENDING_TTL = 600  # seconds a confirmation card stays valid
@@ -44,12 +44,17 @@ IMAGE_TTL = 900
 SEARCHABLE = [
 	"Purchase Invoice", "Sales Invoice", "Sales Order", "Quotation", "Payment Entry",
 	"Journal Entry", "Customer", "Supplier", "Item", "Employee Checkin",
-	"Leave Application", "Salary Slip", "Employee Advance", "Expense Claim",
+	"Lead", "Opportunity", "Delivery Note", "Leave Application", "Salary Slip", "Employee Advance", "Expense Claim",
 ]
 
 # --------------------------------------------------------------------------- tools
 
 READ_TOOLS = [
+	{
+		"name": "get_customer_dues",
+		"description": "What customers owe, aged by due date (current, d30 = 1-30 days late, d60, d90, over = more than 90), with advances held. Without a customer: totals and the customers with the most overdue. With a customer: each open invoice.",
+		"input_schema": {"type": "object", "properties": {"customer": {"type": "string", "description": "Exact customer ID, optional"}}},
+	},
 	{
 		"name": "get_business_summary",
 		"description": "Directors only. Live figures: cash and bank balance per account, revenue and expenses today and month to date, VAT owed to KRA, money owed by customers, confirmed orders not yet invoiced, approvals pending.",
@@ -267,6 +272,14 @@ def _run_read(name, args):
 	try:
 		if name == "get_business_summary":
 			return api.dashboard()
+		if name == "get_customer_dues":
+			from aqiq_mobile import dues
+
+			if args.get("customer"):
+				return dues.customer(args["customer"])
+			d = dues.summary()
+			d["customers"] = d["customers"][:25]
+			return d
 		if name == "get_pending_approvals":
 			return [{k: v for k, v in r.items() if k != "files"} for r in api._pending(limit=30)]
 		if name == "search_documents":

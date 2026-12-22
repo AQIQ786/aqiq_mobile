@@ -11,7 +11,7 @@
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };   // the phone's own date, not UTC
 
   function money(v, cur, opts) {
     const n = Number(v || 0);
@@ -46,7 +46,8 @@
   function chipFor(state) {
     const s = String(state || "").toLowerCase();
     let c = "";
-    if (/approved|paid|submitted|completed|to deliver|claimed|^in$/.test(s)) c = "green";
+    if (/unpaid|overdue/.test(s)) c = "red";
+    else if (/approved|paid|submitted|completed|to deliver|claimed|^in$/.test(s)) c = "green";
     else if (/reject|cancel|overdue|unpaid|^out$/.test(s)) c = "red";
     else if (/review|pending|open|draft|initiated|to bill|partly/.test(s)) c = "amber";
     else c = "blue";
@@ -271,19 +272,18 @@
   })();
 
   // ------------------------------------------------------------------ brand
-  function brandMark(big) {
-    const src = CFG.logo || "/assets/aqiq_mobile/icons/icon-192.png";
-    return `<span class="brand ${big ? "big" : ""}"><img src="${esc(src)}" alt="${esc(CFG.company || "Aqiq")}" onerror="this.onerror=null;this.src='/assets/aqiq_mobile/icons/icon-192.png';this.parentNode.classList.add('fallback')"></span>`;
+  // the animated jewel: heartbeat turning into a rising business chart (still image if the phone asks for less motion)
+  function pulseMark(cls) {
+    const v = "?v=" + encodeURIComponent(CFG.version || ""), base = "/assets/aqiq_mobile/icons/";
+    return `<picture><source srcset="${base}aqiq-pulse-mark.svg${v}" media="(prefers-reduced-motion: reduce)"><img class="${cls}" src="${base}aqiq-pulse-mark-animated.svg${v}" alt="Aqiq Pulse"></picture>`;
   }
 
   // ------------------------------------------------------------------ shell
   function can(k) { return !!(S.boot && S.boot.can && S.boot.can[k]); }
   function tabs(active) {
-    const t = [["home", "Home", ICON.home, true]];
-    if (can("expenses")) t.push(["expenses", "Expenses", ICON.receipt, true]);
-    if (can("approve") || can("expenses")) t.push(["approvals", "Approvals", ICON.check, true]);
-    if (can("hr")) t.push(["hr", "Me", ICON.user, true]);
-    if (can("sales")) t.push(["sales", "Sales", ICON.cart, true]);
+    const all = [["home", "Home", ICON.home], can("sales") && ["sales", "Sales", ICON.cart], can("crm") && ["crm", "CRM", IC2.people], (can("approve") || can("expenses")) && ["approvals", "Approvals", ICON.check], can("expenses") && ["expenses", "Expenses", ICON.receipt], can("hr") && ["hr", "Me", ICON.user]].filter(Boolean);
+    const t = all.length > 5 ? [...all.slice(0, 4), ["more", "More", IC2.grid]] : all;
+    if (!t.some(([k]) => k === active)) active = "more";
     const n = S.approvals ? S.approvals.length : 0;
     return `<nav class="tabs">${t.map(([k, l, ic]) => `<a href="#/${k}" class="${active === k ? "on" : ""}">${ic}<span>${l}</span>${k === "approvals" && n ? `<span class="dot">${n > 99 ? "99+" : n}</span>` : ""}</a>`).join("")}</nav>`;
   }
@@ -303,10 +303,10 @@
   async function profileSheet() {
     const b = S.boot;
     const bioHtml = await bioSettingsHtml();
-    sheet(`<div style="text-align:center;margin:4px 0 14px">${brandMark(true)}</div><h3>${esc(b.full_name)}</h3><p>${esc(b.user)}${b.employee ? " · " + esc(b.employee.designation || b.employee.name) : ""}<br>${esc(b.company)}</p>
+    sheet(`<div style="text-align:center;margin:4px 0 14px"><img class="sheet-mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-mark-light.svg?v=${encodeURIComponent(CFG.version || "")}" alt=""><div class="pulse-word on-light">Aqiq <b>Pulse</b></div></div><h3>${esc(b.full_name)}</h3><p>${esc(b.user)}${b.employee ? " · " + esc(b.employee.designation || b.employee.name) : ""}<br>${esc(b.company)}</p>
       ${bioHtml}
-      <div class="btns" style="margin-top:14px"><a class="btn line" href="/app">Open full ERPNext</a><button class="btn red" data-logout>Log out</button></div>
-      <p class="note">Aqiq Pulse v${esc(CFG.version || "")}</p>`, (el, close) => {
+      <div class="btns" style="margin-top:14px"><a class="btn line" href="/app" data-desk>Open full ERPNext</a><button class="btn red" data-logout>Log out</button></div>
+      <div class="credit"><b>Powered by <i>Jawhar AI</i></b><span>A product of Aqiq Solutions Limited</span></div><p class="note" style="text-align:center;margin-top:4px">Aqiq Pulse v${esc(CFG.version || "")}</p>`, (el, close) => {
       $("[data-logout]", el).onclick = async () => {
         try { await fetch("/api/method/logout", { credentials: "same-origin" }); } catch (e) { /* ignore */ }
         location.href = "/m";
@@ -329,20 +329,25 @@
     const first = String(b.full_name || "").split(" ")[0];
     const dateStr = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
     const q = [];
+    if (can("pos")) q.push(["#/pos", "Point of sale", IC2.till, "c-blue"]);
+    if (can("invoice")) q.push(["#/sell/invoice", "New invoice", ICON.receipt, "c-teal"]);
+    if (can("crm")) q.push(["#/crm/visit", "Visit check-in", IC2.pin, "c-gold"]);
+    if (can("approve") || can("expenses")) q.push(["#/approvals", "Approvals", ICON.check, "c-teal", "approvals"]);
+    if (can("sales")) q.push(["#/dues", "Dues", IC2.dues, "c-coral"]);
     if (can("expenses")) q.push(["#/expenses/new", "New expense", ICON.camera, "c-blue"]);
-    if (can("approve")) q.push(["#/approvals", "Approvals", ICON.check, "c-teal", "approvals"]);
+    if (can("delivery") && !can("invoice")) q.push(["#/sell/delivery", "Delivery note", IC2.truck, "c-sky"]);
     if (can("hr")) q.push(["#/hr", "Check in / out", ICON.clock, "c-gold"]);
     if (can("hr")) q.push(["#/hr/leave", "Apply leave", ICON.plane, "c-violet"]);
-    if (can("sales")) q.push(["#/sales", "Customers", ICON.cart, "c-sky"]);
-    if (can("sales")) q.push(["#/sales/pay", "Record receipt", ICON.cash, "c-green"]);
-    if (can("hr")) q.push(["#/hr/advance", "Salary advance", ICON.hand, "c-coral"]);
-    if (can("expenses") && !can("approve")) q.push(["#/approvals", "My approvals", ICON.check, "c-teal", "approvals"]);
+    if (can("crm")) q.push(["#/crm/new-lead", "New lead", IC2.plus, "c-blue"]);
+    if (can("sales")) q.push(["#/sell/Quotation", "Quotation", ICON.doc, "c-teal"]);
+    if (can("sales")) q.push(["#/sales", "Customers", IC2.people, "c-sky"]);
+    q.push(["#/more", "All features", IC2.grid, "c-sky"]);
     const n = S.approvals ? S.approvals.length : 0;
-    const quick = `<div class="quick">${q.slice(0, 6).map(([h, l, ic, c, badge]) => `<a href="${h}"><span class="ic ${c}">${ic}</span>${esc(l)}${badge && n ? `<span class="badge">${n}</span>` : ""}</a>`).join("")}</div>`;
+    const quick = `<div class="quick">${(q.length > 9 ? [...q.slice(0, 8), q[q.length - 1]] : q).map(([h, l, ic, c, badge]) => `<a href="${h}"><span class="ic ${c}">${ic}</span>${esc(l)}${badge && n ? `<span class="badge">${n}</span>` : ""}</a>`).join("")}</div>`;
 
     const install = S.deferredInstall ? `<div class="card install"><div class="main"><b>Install Aqiq on this phone</b>Opens full screen from your home screen.</div><button class="btn" data-install>Install</button></div>` : "";
 
-    swap(`<header class="top home-top"><div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px">${brandMark()}<h1 class="brand-name">${esc(b.company || CFG.company || "Aqiq")}</h1></div><button class="avatar" data-profile>${b.user_image ? `<img src="${esc(b.user_image)}" alt="">` : esc(initials(b.full_name))}</button></header>
+    swap(`<header class="top home-top"><div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px">${pulseMark("head-mark")}<h1 class="pulse-word">Aqiq <b>Pulse</b></h1></div><button class="avatar" data-profile>${b.user_image ? `<img src="${esc(b.user_image)}" alt="">` : esc(initials(b.full_name))}</button></header>
       <div class="hero"><div class="stripes"></div><div class="hello">${greeting()}, ${esc(first)}</div><div class="date">${esc(dateStr)}</div><div class="orn"><i></i></div></div>
       <main>${quick}${install}<div id="dash"></div><div id="home-more"></div></main>${tabs("home")}`);
     $("[data-profile]").onclick = profileSheet;
@@ -368,7 +373,7 @@
           <div class="kpi k-coral"><div class="l">Expenses · ${esc(d.month.label.split(" ")[0])}</div><div class="v" data-count="${d.month.expenses}" data-compact="1">0</div><div class="s">Today ${money(d.today.expenses, "", { compact: true })}</div></div>
           <div class="kpi k-violet"><div class="l">Net (before payroll)</div><div class="v ${net >= 0 ? "pos" : "neg"}" data-count="${net}" data-compact="1">0</div><div class="s">Month to date</div></div>
           <div class="kpi k-gold"><div class="l">VAT owed (KRA)</div><div class="v" data-count="${d.vat_owed}" data-compact="1">0</div><div class="s">Set aside</div></div>
-          <div class="kpi k-sky"><div class="l">Owed by customers</div><div class="v" data-count="${d.receivable}" data-compact="1">0</div><div class="s">Unpaid invoices</div></div>
+          <a class="kpi k-sky" href="#/dues"><div class="l">Owed by customers ›</div><div class="v" data-count="${d.receivable}" data-compact="1">0</div><div class="s">Unpaid invoices</div></a>
           <div class="kpi k-blue"><div class="l">Orders to invoice</div><div class="v" data-count="${d.unbilled_orders}" data-compact="1">0</div><div class="s">Confirmed, unbilled</div></div>
         </div>
         ${d.pending_approvals ? `<a class="card" href="#/approvals" style="display:flex;align-items:center;gap:12px;margin-top:12px;color:inherit"><span class="chip red">${d.pending_approvals}</span><div style="flex:1;font-weight:650">Waiting for your approval</div><span style="color:var(--muted)">›</span></a>` : ""}
@@ -516,7 +521,7 @@
       if (!ok) return;
       try {
         const res = await busy(b, () => call("apply_action", { doctype: r.doctype, name: r.name, action: a }, true));
-        toast(`${r.name}: ${res.state}`, "ok");
+        if (res.delivery_note || res.delivery_error) approvedToast(res); else toast(`${r.name}: ${res.state}`, "ok");
         S.approvals = null;
         location.hash = "#/approvals";
       } catch (e) { toast(e.message, "err"); }
@@ -618,11 +623,11 @@
       const rows = d.customers.filter((c) => !ql || (c.customer_name || c.name).toLowerCase().includes(ql)).sort((a, b) => b.outstanding - a.outstanding || String(a.customer_name).localeCompare(b.customer_name));
       $("#cl").innerHTML = rows.length ? `<ul class="list">${rows.slice(0, 80).map((c) => `<li><a class="row" href="#/sales/c/${encodeURIComponent(c.name)}"><span class="avatar" style="background:var(--blue-l);color:var(--blue);width:36px;height:36px;font-size:13px">${esc(initials(c.customer_name))}</span><div class="main"><div class="t">${esc(c.customer_name)}</div><div class="m">${esc(c.default_currency || "")}</div></div><div class="r">${c.outstanding ? `<span class="neg">${money(c.outstanding, "", { dp: 0 })}</span><div class="m">owed</div>` : '<span style="color:var(--muted)">›</span>'}</div></a></li>`).join("")}</ul>` : `<div class="empty">No customer matches “${esc(q)}”</div>`;
     };
-    $("main").innerHTML = `<div class="btns two" style="margin-bottom:12px"><a class="btn sm" href="#/sales/new/Sales%20Order">+ Sales order</a><a class="btn sm ghost" href="#/sales/pay">+ Receipt</a></div>
-      ${owed ? `<div class="kpis" style="margin-bottom:12px"><div class="kpi big"><div class="l">Owed by customers</div><div class="v">${money(owed, S.boot.currency, { dp: 0 })}</div><div class="s">${d.customers.filter((c) => c.outstanding > 0).length} customers with unpaid invoices</div></div></div>` : ""}
+    $("main").innerHTML = `<div class="quick" style="margin-bottom:12px">${[[can("pos"), "#/pos", "Point of sale", IC2.till], [can("invoice"), "#/sell/invoice", "Invoice", ICON.receipt], [can("delivery"), "#/sell/delivery", "Delivery note", IC2.truck], [1, "#/sell/Quotation", "Quotation", ICON.doc], [1, "#/sell/Sales%20Order", "Sales order", ICON.cart], [1, "#/sales/pay", "Receipt", ICON.cash]].filter((x) => x[0]).map(([, h, l, ic]) => `<a href="${h}"><span class="ic">${ic}</span>${l}</a>`).join("")}</div>
+      ${owed ? `<div class="kpis" style="margin-bottom:12px"><a class="kpi big" href="#/dues"><div class="l">Owed by customers</div><div class="v">${money(owed, S.boot.currency, { dp: 0 })}</div><div class="s">${d.customers.filter((c) => c.outstanding > 0).length} customers with unpaid invoices · see ageing ›</div></a></div>` : ""}
       <div class="search">${ICON.search}<input id="q" type="search" placeholder="Search ${d.customers.length} customers"></div>
       <div class="card" id="cl"></div>
-      ${d.recent.length ? `<div class="sec">Recent quotations &amp; orders</div><div class="card"><ul class="list">${d.recent.map((r) => `<li><a class="row" href="${docUrl(r.doctype, r.name)}"><div class="main"><div class="t">${esc(r.party)}</div><div class="m">${esc(r.doctype)} · ${esc(r.name)} · ${esc(fmtDate(r.transaction_date))}</div></div><div class="r">${money(r.grand_total, r.currency, { dp: 0 })}<div class="m">${chipFor(r.docstatus == 0 ? "Draft" : r.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}`;
+      ${d.recent.length ? `<div class="sec">Recent quotations &amp; orders</div><div class="card"><ul class="list">${d.recent.map((r) => `<li><a class="row" href="#/sales/doc/${encodeURIComponent(r.doctype)}/${encodeURIComponent(r.name)}"><div class="main"><div class="t">${esc(r.party)}</div><div class="m">${esc(r.doctype)} · ${esc(r.name)} · ${esc(fmtDate(r.transaction_date))}</div></div><div class="r">${money(r.grand_total, r.currency, { dp: 0 })}<div class="m">${chipFor(r.docstatus == 0 ? "Draft" : r.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}`;
     render("");
     $("#q").oninput = (e) => render(e.target.value);
   }
@@ -632,55 +637,13 @@
     try { c = await call("customer_detail", { customer: name }); } catch (e) { $("main").innerHTML = `<div class="card empty"><b>Couldn't load</b>${esc(e.message)}</div>`; return; }
     const enc = encodeURIComponent(c.name);
     $("main").innerHTML = `<div class="kpis" style="margin-bottom:12px"><div class="kpi big"><div class="l">Owed by ${esc(c.customer_name)}</div><div class="v">${money(c.outstanding, c.currency, { dp: 0 })}</div><div class="s">${c.unallocated ? money(c.unallocated, c.currency, { dp: 0 }) + " received in advance (not yet matched)" : c.tax_id ? "KRA PIN " + esc(c.tax_id) : "No KRA PIN on file"}</div></div></div>
-      <div class="btns three" style="margin-bottom:12px"><a class="btn sm" href="#/sales/new/Quotation/${enc}">Quote</a><a class="btn sm" href="#/sales/new/Sales%20Order/${enc}">Order</a><a class="btn sm green" href="#/sales/pay/${enc}">Receipt</a></div>
-      <div class="card"><h2>Invoices</h2>${c.invoices.length ? `<ul class="list">${c.invoices.map((i) => `<li><a class="row" href="${docUrl("Sales Invoice", i.name)}"><div class="main"><div class="t">${esc(i.name)}</div><div class="m">${esc(fmtDate(i.posting_date))} · due ${esc(fmtDate(i.due_date))}</div></div><div class="r">${money(i.grand_total, i.currency, { dp: 0 })}<div class="m">${i.outstanding_amount > 0 ? `<span class="chip ${i.due_date < today() ? "red" : "amber"}">${money(i.outstanding_amount, "", { dp: 0 })} due</span>` : chipFor("Paid")}</div></div></a></li>`).join("")}</ul>` : `<div class="empty">No invoices yet</div>`}</div>
-      ${c.orders.length ? `<div class="card"><h2>Sales orders</h2><ul class="list">${c.orders.map((o) => `<li><a class="row" href="${docUrl("Sales Order", o.name)}"><div class="main"><div class="t">${esc(o.name)}</div><div class="m">${esc(fmtDate(o.transaction_date))} · ${Math.round(o.per_billed || 0)}% invoiced</div></div><div class="r">${money(o.grand_total, o.currency, { dp: 0 })}<div class="m">${chipFor(o.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}
+      <div class="btns three" style="margin-bottom:12px"><a class="btn sm" href="#/sell/${can("invoice") ? "invoice" : "Quotation"}/${enc}">${can("invoice") ? "Invoice" : "Quote"}</a><a class="btn sm" href="#/sell/Sales%20Order/${enc}">Order</a><a class="btn sm green" href="#/sales/pay/${enc}">Receipt</a></div><div class="btns two" style="margin-bottom:12px"><a class="btn sm line" href="#/dues/${enc}">Dues &amp; ageing</a>${can("crm") ? `<a class="btn sm line" href="#/crm/p/Customer/${enc}">Visits &amp; deals</a>` : `<a class="btn sm line" href="#/sell/Quotation/${enc}">Quote</a>`}</div>
+      <div class="card"><h2>Invoices</h2>${c.invoices.length ? `<ul class="list">${c.invoices.map((i) => `<li><a class="row" href="#/sales/doc/Sales%20Invoice/${encodeURIComponent(i.name)}"><div class="main"><div class="t">${esc(i.name)}</div><div class="m">${esc(fmtDate(i.posting_date))} · due ${esc(fmtDate(i.due_date))}</div></div><div class="r">${money(i.grand_total, i.currency, { dp: 0 })}<div class="m">${i.outstanding_amount > 0 ? `<span class="chip ${i.due_date < today() ? "red" : "amber"}">${money(i.outstanding_amount, "", { dp: 0 })} due</span>` : chipFor("Paid")}</div></div></a></li>`).join("")}</ul>` : `<div class="empty">No invoices yet</div>`}</div>
+      ${c.orders.length ? `<div class="card"><h2>Sales orders</h2><ul class="list">${c.orders.map((o) => `<li><a class="row" href="#/sales/doc/Sales%20Order/${encodeURIComponent(o.name)}"><div class="main"><div class="t">${esc(o.name)}</div><div class="m">${esc(fmtDate(o.transaction_date))} · ${Math.round(o.per_billed || 0)}% invoiced</div></div><div class="r">${money(o.grand_total, o.currency, { dp: 0 })}<div class="m">${chipFor(o.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}
       <div class="card"><h2>Payments received</h2>${c.payments.length ? `<ul class="list">${c.payments.map((p) => `<li><a class="row" href="${docUrl("Payment Entry", p.name)}"><div class="main"><div class="t">${esc(p.name)}</div><div class="m">${esc(fmtDate(p.posting_date))}${p.reference_no ? " · " + esc(p.reference_no) : ""}</div></div><div class="r">${money(p.paid_amount, p.currency, { dp: 0 })}<div class="m">${chipFor(p.docstatus == 0 ? "Draft" : p.docstatus == 2 ? "Cancelled" : "Submitted")}</div></div></a></li>`).join("")}</ul>` : `<div class="empty">No payments yet</div>`}</div>`;
   }
   async function salesOptions() { return S.cache.salesOpt || (S.cache.salesOpt = await call("sales_options")); }
   async function customersList() { return (S.cache.sales || (S.cache.sales = await call("sales_home"))).customers; }
-
-  async function viewNewSalesDoc(doctype, customer) {
-    page("sales", header("New " + doctype.toLowerCase(), "Saved as a draft", customer ? "sales/c/" + encodeURIComponent(customer) : "sales"), skel(4));
-    let opt, customers;
-    try { [opt, customers] = await Promise.all([salesOptions(), customersList()]); } catch (e) { $("main").innerHTML = `<div class="card empty"><b>Couldn't load</b>${esc(e.message)}</div>`; return; }
-    const itemOpts = `<option value="">Choose item…</option>${opt.items.map((i) => `<option value="${esc(i.name)}" data-rate="${i.rate}">${esc(i.item_name || i.name)}</option>`).join("")}`;
-    const lineHtml = () => `<div class="line-item"><div class="field"><select data-k="item_code" required>${itemOpts}</select></div><div class="row2"><div class="field"><input data-k="qty" inputmode="decimal" value="1" placeholder="Qty"></div><div class="field"><input data-k="rate" inputmode="decimal" placeholder="Rate"></div></div><button type="button" class="rm">Remove</button></div>`;
-    $("main").innerHTML = `<form id="f" autocomplete="off">
-      <div class="card"><div class="field"><label>Customer</label><input name="customer" list="cust" value="${esc(customer || "")}" placeholder="Start typing…" required><datalist id="cust">${customers.map((c) => `<option value="${esc(c.name)}">`).join("")}</datalist></div>
-      ${doctype === "Sales Order" ? `<div class="field"><label>Delivery date</label><input type="date" name="delivery_date" value="${today()}"></div>` : ""}</div>
-      <div class="card"><h2>Items <small>VAT added per item tax rules</small></h2><div id="lines">${lineHtml()}</div><button type="button" class="btn ghost sm" id="add">+ Add item</button></div>
-      <div class="card"><div class="field" style="margin:0"><label>Notes / terms</label><textarea name="notes" placeholder="e.g. 50% down payment, balance on go-live"></textarea></div></div>
-      <div class="total"><span>Total before VAT</span><b id="tot">${esc(opt.currency)} 0</b></div>
-      <button class="btn" type="submit">Save ${esc(doctype.toLowerCase())}</button></form>`;
-    const lines = $("#lines");
-    const recalc = () => {
-      let t = 0;
-      $$(".line-item", lines).forEach((li) => { t += (Number($("[data-k=qty]", li).value) || 0) * (Number(String($("[data-k=rate]", li).value).replace(/,/g, "")) || 0); });
-      $("#tot").textContent = money(t, opt.currency);
-    };
-    const wire = (li) => {
-      $("[data-k=item_code]", li).onchange = (e) => { const r = e.target.selectedOptions[0].dataset.rate; if (r && Number(r) > 0) $("[data-k=rate]", li).value = r; recalc(); };
-      $$("input", li).forEach((i) => (i.oninput = recalc));
-      $(".rm", li).onclick = () => { if ($$(".line-item", lines).length > 1) { li.remove(); recalc(); } };
-    };
-    $$(".line-item", lines).forEach(wire);
-    $("#add").onclick = () => { lines.insertAdjacentHTML("beforeend", lineHtml()); wire(lines.lastElementChild); };
-    $("#f").onsubmit = async (e) => {
-      e.preventDefault();
-      const v = formData(e.target);
-      if (!customers.some((c) => c.name === v.customer)) { toast("Pick a customer from the list", "err"); return; }
-      const items = $$(".line-item", lines).map((li) => ({ item_code: $("[data-k=item_code]", li).value, qty: $("[data-k=qty]", li).value, rate: String($("[data-k=rate]", li).value).replace(/,/g, "") })).filter((r) => r.item_code);
-      if (!items.length) { toast("Add at least one item", "err"); return; }
-      try {
-        const r = await busy($("button[type=submit]", e.target), () => call("create_sales_doc", { data: { doctype, customer: v.customer, delivery_date: v.delivery_date, notes: v.notes, items } }, true));
-        S.cache.sales = null;
-        sheet(`${TICK}<h3 class="center">${esc(doctype)} saved</h3><p><b>${esc(r.name)}</b> · ${money(r.grand_total, r.currency)} incl. taxes<br>It's a draft. Open it in ERPNext to print, email or submit.</p>
-          <div class="btns"><a class="btn" href="${docUrl(doctype, r.name)}">Open in ERPNext</a><a class="btn line" href="#/sales/c/${encodeURIComponent(v.customer)}" data-close>Back to customer</a></div>`,
-          (el, close) => $$("[data-close]", el).forEach((a) => a.addEventListener("click", close)));
-      } catch (err) { toast(err.message, "err"); }
-    };
-  }
 
   async function viewPayment(customer) {
     page("sales", header("Record a receipt", "Saved as a draft payment entry", customer ? "sales/c/" + encodeURIComponent(customer) : "sales"), skel(4));
@@ -1001,7 +964,7 @@
     const el = document.createElement("div");
     el.className = "lock";
     el.innerHTML = `<div class="lock-stripes"></div>
-      <div class="lock-in"><img class="lock-mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-app-icon.svg" alt="Aqiq Pulse">
+      <div class="lock-in">${pulseMark("lock-mark")}
         <div class="lock-hello">${esc(greeting())}, ${esc(String(b.full_name || "").split(" ")[0])}</div><div class="orn" style="width:240px"><i></i></div>
         <button class="lock-fp" id="lock-go" aria-label="Unlock">${FP}</button>
         <div class="lock-title">${policyNoDevice ? "Set up fingerprint / Face ID" : "Unlock Aqiq Pulse"}</div>
@@ -1051,9 +1014,474 @@
     });
   }
 
+  // ==================================================================== SHARED: pickers, cart, location
+  const IC2 = {
+    grid: I('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+    pin: I('<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>'),
+    people: I('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5a3.5 3.5 0 0 1 0 6.6M18 14.4a6.5 6.5 0 0 1 3.5 5.6"/>'),
+    till: I('<rect x="3" y="10" width="18" height="10" rx="2"/><path d="M7 10V4h10v6M10 7h4M7 14h.01M11 14h.01M15 14h2M7 17h10"/>'),
+    truck: I('<path d="M2 6h12v10H2zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>'),
+    dues: I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/><path d="M4 4l2 2M20 4l-2 2"/>'),
+    phone: I('<path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"/>'),
+    chat: I('<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/>'),
+    mail: I('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'),
+    scan: I('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 8v8M12 8v8M16 8v8"/>'),
+    plus: I('<path d="M12 5v14M5 12h14"/>'),
+    print: I('<path d="M7 8V3h10v5M7 17H4v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7h-3"/><rect x="7" y="14" width="10" height="7"/>'),
+  };
+  const mapUrl = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lat + "," + lng)}`;
+  const enc = encodeURIComponent;
+  const failCard = (e) => { const m = $("main"); if (m) m.innerHTML = `<div class="card empty"><b>Couldn't load</b>${esc(e.message)}</div>`; };
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const num = (v) => Number(String(v == null ? "" : v).replace(/,/g, "")) || 0;
+  const metres = (m) => m == null ? "" : m < 1000 ? m + " m" : (m / 1000).toFixed(m < 10000 ? 1 : 0) + " km";
+
+  // Search-and-tap list in a bottom sheet. rows: [{id,title,sub,right}]
+  function pickSheet(title, rows, onPick, extra) {
+    sheet(`<h3>${esc(title)}</h3><div class="search">${ICON.search}<input type="search" data-q placeholder="Search ${rows.length}"></div>${extra || ""}<div class="picklist" data-l></div>`, (el, close) => {
+      const draw = (q) => {
+        const ql = (q || "").toLowerCase();
+        const hit = rows.filter((r) => !ql || (r.title + " " + r.id + " " + (r.find || "")).toLowerCase().includes(ql)).slice(0, 60);
+        $("[data-l]", el).innerHTML = hit.length ? hit.map((r) => `<button type="button" data-id="${esc(r.id)}"><span><b>${esc(r.title)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</span>${r.right ? `<em>${esc(r.right)}</em>` : ""}</button>`).join("") : `<div class="empty">Nothing matches</div>`;
+        $$("[data-id]", el).forEach((b) => b.onclick = () => { close(); onPick(rows.find((r) => r.id === b.dataset.id)); });
+      };
+      draw("");
+      $("[data-q]", el).oninput = (e) => draw(e.target.value);
+      const x = $("[data-extra]", el); if (x) x.addEventListener("click", close);
+    });
+  }
+  const itemRows = (items, cur) => items.map((i) => ({ id: i.name, title: i.item_name || i.name, sub: i.stock == null ? "Service" : `${i.stock} in stock`, right: i.rate ? money(i.rate, cur) : "", find: (i.barcodes || []).join(" "), item: i }));
+
+  // Editable lines with quantity steppers. lines: [{item_code,item_name,qty,rate,stock}]
+  function cartHtml(lines, cur, editRate) {
+    return lines.length ? lines.map((l, i) => `<div class="cl-row" data-i="${i}"><div class="cl-top"><b>${esc(l.item_name)}</b><button type="button" class="cl-x" data-del aria-label="Remove">×</button></div>
+      <div class="cl-bot"><span class="step"><button type="button" data-dec aria-label="Less">−</button><input data-qty inputmode="decimal" value="${esc(l.qty)}" aria-label="Quantity"><button type="button" data-inc aria-label="More">+</button></span>
+      ${editRate ? `<label class="rate">@ <input data-rate inputmode="decimal" value="${esc(l.rate || "")}" placeholder="Price" aria-label="Price"></label>` : `<span class="rate">@ ${money(l.rate)}</span>`}<strong data-amt>${money(l.qty * l.rate, cur)}</strong></div>
+      ${l.stock != null && l.qty > l.stock ? `<div class="cl-warn">Only ${l.stock} in stock</div>` : ""}</div>`).join("") : `<div class="empty">No items yet</div>`;
+  }
+  function wireCart(box, lines, cur, editRate, changed) {
+    const draw = () => { box.innerHTML = cartHtml(lines, cur, editRate); wire(); changed(); };
+    const wire = () => $$(".cl-row", box).forEach((row) => {
+      const i = Number(row.dataset.i), l = lines[i];
+      $("[data-del]", row).onclick = () => { lines.splice(i, 1); draw(); };
+      $("[data-inc]", row).onclick = () => { l.qty = r2(l.qty + 1); buzz(5); draw(); };
+      $("[data-dec]", row).onclick = () => { l.qty = r2(l.qty - 1); if (l.qty <= 0) lines.splice(i, 1); draw(); };
+      $("[data-qty]", row).onchange = (e) => { l.qty = r2(num(e.target.value)); if (l.qty <= 0) lines.splice(i, 1); draw(); };
+      const rt = $("[data-rate]", row); if (rt) rt.onchange = (e) => { l.rate = r2(num(e.target.value)); draw(); };
+    });
+    draw();
+    return draw;
+  }
+  function addLine(lines, item, qty) {
+    const l = lines.find((x) => x.item_code === item.name);
+    if (l) l.qty = r2(l.qty + (qty || 1)); else lines.push({ item_code: item.name, item_name: item.item_name || item.name, qty: qty || 1, rate: item.rate || 0, stock: item.stock });
+  }
+
+  async function needPosition(btn) {
+    const go = async () => { const p = await getPosition(); if (!p) throw new Error("Your location is needed. Allow location for Aqiq Pulse in the phone's settings, then try again."); return p; };
+    return btn ? busy(btn, go) : go();
+  }
+
+  // Barcode by camera, where the phone's browser supports it
+  const canScan = "BarcodeDetector" in window && navigator.mediaDevices;
+  function scanSheet(onCode) {
+    sheet(`<h3>Scan a barcode</h3><video class="scanv" playsinline muted></video><p class="note">Hold the barcode inside the picture.</p>`, async (el, close) => {
+      const v = $("video", el); let stream = null, live = true;
+      const stop = () => { live = false; if (stream) stream.getTracks().forEach((t) => t.stop()); };
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        v.srcObject = stream; await v.play();
+        const det = new window.BarcodeDetector();
+        while (live && el.isConnected) {
+          const hits = await det.detect(v).catch(() => []);
+          if (hits.length) { stop(); close(); buzz(20); onCode(hits[0].rawValue); return; }
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      } catch (e) { close(); toast("The camera couldn't be opened. Search by name instead.", "err"); }
+      stop();
+    });
+  }
+
+  // ==================================================================== MORE: every module in one place
+  function viewMore() {
+    const sec = (t, items) => { const on = items.filter((x) => x[0]); return on.length ? `<div class="sec">${t}</div><div class="quick">${on.map(([, h, l, ic]) => `<a href="${h}"><span class="ic">${ic}</span>${esc(l)}</a>`).join("")}</div>` : ""; };
+    page("more", header("All features", "Everything you can use"),
+      sec("Sell", [[can("pos"), "#/pos", "Point of sale", IC2.till], [can("invoice"), "#/sell/invoice", "Invoice", ICON.receipt], [can("delivery"), "#/sell/delivery", "Delivery note", IC2.truck], [can("sales"), "#/sell/Quotation", "Quotation", ICON.doc], [can("sales"), "#/sell/Sales%20Order", "Sales order", ICON.cart], [can("sales"), "#/sales/pay", "Record receipt", ICON.cash]])
+      + sec("Customers", [[can("crm"), "#/crm", "CRM", IC2.people], [can("crm"), "#/crm/visit", "Visit check-in", IC2.pin], [can("crm"), "#/crm/new-lead", "New lead", IC2.plus], [can("sales"), "#/dues", "Dues & ageing", IC2.dues], [can("sales"), "#/sales", "Customers", ICON.user], [can("team"), "#/crm/team", "Team visits", IC2.pin]])
+      + sec("Spend and approve", [[can("expenses"), "#/expenses/new", "New expense", ICON.camera], [can("expenses"), "#/expenses", "My expenses", ICON.receipt], [can("approve") || can("expenses"), "#/approvals", "Approvals", ICON.check]])
+      + sec("Me", [[can("hr"), "#/hr", "Check in / out", ICON.clock], [can("hr"), "#/hr/leave", "Apply leave", ICON.plane], [can("hr"), "#/hr/advance", "Salary advance", ICON.hand]]));
+  }
+
+  // ==================================================================== DUES AND AGEING
+  const BUCKETS = [["current", "Not due", "b0"], ["d30", "1–30 days", "b1"], ["d60", "31–60", "b2"], ["d90", "61–90", "b3"], ["over", "Over 90", "b4"]];
+  function ageBar(t) {
+    const sum = BUCKETS.reduce((s, [k]) => s + (t[k] || 0), 0);
+    return sum ? `<div class="agebar" role="img" aria-label="Ageing">${BUCKETS.map(([k, , c]) => t[k] ? `<i class="${c}" style="flex:${(t[k] / sum).toFixed(4)}"></i>` : "").join("")}</div>` : "";
+  }
+  const ageLegend = (t) => `<ul class="ages">${BUCKETS.map(([k, l, c]) => `<li><i class="${c}"></i><span>${l}</span><b>${money(t[k], "", { dp: 0 })}</b></li>`).join("")}</ul>`;
+  async function viewDues() {
+    page("sales", header("Dues & ageing", "What customers owe, by due date", "sales"), skel(5));
+    let d; try { d = await call("dues.summary"); } catch (e) { return failCard(e); }
+    const t = d.total;
+    $("main").innerHTML = `<div class="kpis"><div class="kpi big"><div class="l">Total owed</div><div class="v">${money(t.due, d.currency, { dp: 0 })}</div><div class="s">${money(t.overdue, d.currency, { dp: 0 })} is overdue${t.advance ? ` · ${money(t.advance, "", { dp: 0 })} held in advance` : ""}</div></div></div>
+      <div class="card" style="margin-top:12px"><h2>Ageing</h2>${ageBar(t)}${ageLegend(t)}</div>
+      <div class="seg" id="flt"><button class="on" data-f="overdue">Overdue</button><button data-f="all">Everyone</button></div>
+      <div class="search">${ICON.search}<input id="q" type="search" placeholder="Search customers"></div><div class="card" id="dl"></div>`;
+    let f = "overdue", q = "";
+    const draw = () => {
+      const rows = d.customers.filter((c) => (f === "all" ? c.due > 0 || c.advance > 0 : c.overdue > 0) && (!q || c.customer_name.toLowerCase().includes(q)));
+      $("#dl").innerHTML = rows.length ? `<ul class="list">${rows.slice(0, 150).map((c) => `<li><a class="row" href="#/dues/${enc(c.name)}"><div class="main"><div class="t">${esc(c.customer_name)}</div>${ageBar(c)}<div class="m">${c.overdue ? `${c.days} days late · ${money(c.overdue, "", { dp: 0 })} overdue` : c.due ? "Nothing overdue" : `${money(c.advance, "", { dp: 0 })} in advance`}</div></div><div class="r">${money(c.due, "", { dp: 0 })}<div class="m">owed</div></div></a></li>`).join("")}</ul>`
+        : `<div class="empty"><b>${f === "overdue" && !q ? "Nobody is overdue" : "No customers here"}</b></div>`;
+    };
+    $$("#flt button").forEach((b) => b.onclick = () => { f = b.dataset.f; $$("#flt button").forEach((x) => x.classList.toggle("on", x === b)); draw(); });
+    $("#q").oninput = (e) => { q = e.target.value.toLowerCase(); draw(); };
+    draw();
+  }
+  async function viewDue(name) {
+    page("sales", header(name, "Dues & ageing", "dues"), skel(5));
+    let d; try { d = await call("dues.customer", { name }); } catch (e) { return failCard(e); }
+    const t = d.total, open = d.lines.filter((l) => l.outstanding > 0), late = open.filter((l) => l.days > 0);
+    const list = (late.length ? late : open).slice(0, 12).map((l) => `• ${l.name}: ${money(l.outstanding, d.currency)}${l.days > 0 ? `, ${l.days} day${l.days > 1 ? "s" : ""} overdue` : `, due ${fmtDate(l.due_date)}`}`).join("\n");
+    const text = `Dear ${d.customer_name},\n\nThis is a friendly reminder from ${d.company}. ${late.length ? "The following is now overdue" : "The following is outstanding on your account"}:\n\n${list}\n\nTotal ${late.length ? "overdue" : "outstanding"}: ${money(late.length ? t.overdue : t.due, d.currency)}\n\nIf you have already paid, please send us the reference. Thank you.`;
+    const over = d.credit_limit && t.net > d.credit_limit;
+    $("main").innerHTML = `<div class="kpis"><div class="kpi big"><div class="l">Owes</div><div class="v">${money(t.due, d.currency, { dp: 0 })}</div><div class="s">${t.overdue ? money(t.overdue, d.currency, { dp: 0 }) + " overdue" : "Nothing overdue"}${t.advance ? ` · ${money(t.advance, "", { dp: 0 })} paid in advance` : ""}</div></div></div>
+      ${over ? `<div class="card warnc"><b>Over the credit limit</b> of ${money(d.credit_limit, d.currency, { dp: 0 })}</div>` : ""}
+      <div class="card" style="margin-top:12px"><h2>Ageing</h2>${ageBar(t)}${ageLegend(t)}</div>
+      ${open.length ? `<div class="card"><h2>Remind the customer</h2><div class="btns two">${d.whatsapp ? `<a class="btn green sm" target="_blank" data-ch="WhatsApp" href="https://wa.me/${d.whatsapp}?text=${enc(text)}">${IC2.chat} WhatsApp</a>` : `<button class="btn green sm" data-share>${IC2.chat} Share message</button>`}${d.email ? `<a class="btn line sm" target="_blank" data-ch="Email" href="mailto:${esc(d.email)}?subject=${enc("Payment reminder from " + d.company)}&body=${enc(text)}">${IC2.mail} Email</a>` : d.phone ? `<a class="btn line sm" href="tel:${esc(d.phone)}">${IC2.phone} Call</a>` : ""}</div><p class="note">You can read and change the message before you send it.</p></div>` : ""}
+      <a class="btn" style="margin-bottom:12px" href="#/sales/pay/${enc(d.name)}">${ICON.cash} Record a receipt</a>
+      <div class="card"><h2>Open items</h2>${d.lines.length ? `<ul class="list">${d.lines.map((l) => { const inside = `<div class="main"><div class="t">${esc(l.name)}</div><div class="m">${esc(l.doctype === "Sales Invoice" ? "" : l.doctype + " · ")}${esc(fmtDate(l.date))}${l.outstanding > 0 && l.due_date ? " · due " + esc(fmtDate(l.due_date)) : ""}</div></div><div class="r">${money(l.outstanding)}<div class="m">${l.outstanding < 0 ? `<span class="chip green">Advance</span>` : l.days ? `<span class="chip ${l.days > 60 ? "red" : "amber"}">${l.days} days late</span>` : `<span class="chip blue">Not due</span>`}</div></div>`;
+        return l.doctype === "Sales Invoice" ? `<li><a class="row" href="#/sales/doc/Sales%20Invoice/${enc(l.name)}">${inside}</a></li>` : `<li>${inside}</li>`; }).join("")}</ul>` : `<div class="empty">Nothing outstanding</div>`}</div>`;
+    $$("[data-ch]").forEach((a) => a.addEventListener("click", () => call("dues.log_reminder", { name: d.name, channel: a.dataset.ch }, true).catch(() => {})));
+    const sh = $("[data-share]"); if (sh) sh.onclick = async () => {
+      try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast("Message copied", "ok"); } call("dues.log_reminder", { name: d.name, channel: "Share" }, true).catch(() => {}); } catch (e) { /* cancelled */ }
+    };
+  }
+
+  // ==================================================================== SELL: quotation, order, invoice, delivery note
+  async function sellOptions() { return S.cache.sell || (S.cache.sell = await call("selling.options")); }
+  async function viewSell(kind, customer, opp) {
+    const T = { Quotation: "New quotation", "Sales Order": "New sales order", invoice: "New invoice", delivery: "New delivery note" };
+    if (!T[kind]) return (location.hash = "#/sales");
+    page("sales", header(T[kind], opp ? "From the opportunity" : "Saved as a draft for approval", opp ? "crm/opp/" + enc(opp) : customer ? "sales/c/" + enc(customer) : "sales"), skel(4));
+    let o, od = null; try { [o, od] = await Promise.all([sellOptions(), opp ? call("crm.opportunity", { name: opp }) : null]); } catch (e) { return failCard(e); }
+    const cur = o.currency, lines = [], find = (c) => o.items.find((i) => i.name === c);
+    if (od) od.items.forEach((i) => { const it = find(i.item_code); if (it) { addLine(lines, it, i.qty); lines[lines.length - 1].rate = i.rate || it.rate; } });
+    let cust = opp ? { id: od.party, title: od.title } : customer ? { id: customer, title: (o.customers.find((c) => c.name === customer) || {}).customer_name || customer } : null;
+    let mode = kind === "invoice" && o.can.delivery ? "invoice" : kind;
+    const wh = o.warehouses.length ? `<div class="field" id="whf" hidden><label>Goods leave from</label><select id="wh">${o.warehouses.map((w) => `<option ${w === o.default_warehouse ? "selected" : ""}>${esc(w)}</option>`).join("")}</select></div>` : "";
+    $("main").innerHTML = `${kind === "invoice" && o.can.delivery ? `<div class="seg" id="md"><button class="on" data-m="invoice">Invoice only</button><button data-m="invoice_delivery">Invoice + delivery</button></div>` : ""}
+      <button type="button" class="pickbtn" id="cu" ${opp ? "disabled" : ""}><small>Customer</small><b>Choose a customer</b></button>
+      <div class="card"><h2>Items <button type="button" class="linkbtn" id="add">+ Add item</button></h2><div id="cart"></div></div>
+      <div class="card">${wh}${kind === "invoice" ? `<div class="row2"><div class="field"><label>Due date</label><input type="date" id="due" min="${today()}"></div><div class="field"><label>Customer's PO no.</label><input id="po"></div></div>` : ""}${kind === "Sales Order" ? `<div class="field"><label>Delivery date</label><input type="date" id="dd" value="${today()}"></div>` : ""}<div class="field" style="margin:0"><label>Notes</label><textarea id="nt" placeholder="Optional"></textarea></div></div>
+      <div class="total"><span>Total before VAT</span><b id="tot"></b></div><button class="btn" id="save">Save ${esc(kind === "invoice" ? "invoice" : kind === "delivery" ? "delivery note" : kind.toLowerCase())}</button>
+      ${kind === "invoice" ? `<p class="note" id="mn">Due date left blank follows the customer's payment terms.</p>` : ""}`;
+    const showCust = () => { $("#cu b").textContent = cust ? cust.title : "Choose a customer"; $("#cu").classList.toggle("set", !!cust); };
+    const showWh = () => { const w = $("#whf"); if (w) w.hidden = !(mode === "delivery" || mode === "invoice_delivery"); };
+    showCust(); showWh();
+    $("#cu").onclick = () => pickSheet("Customer", o.customers.map((c) => ({ id: c.name, title: c.customer_name })), (r) => { cust = r; showCust(); });
+    $$("#md button").forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#md button").forEach((x) => x.classList.toggle("on", x === b)); showWh(); $("#mn").textContent = mode === "invoice" ? "Due date left blank follows the customer's payment terms." : "When a manager approves the invoice, the linked delivery note is made and the stock goes out."; });
+    const draw = wireCart($("#cart"), lines, cur, true, () => { $("#tot").textContent = money(lines.reduce((s, l) => s + l.qty * l.rate, 0), cur); });
+    $("#add").onclick = () => pickSheet("Add item", itemRows(o.items, cur), (r) => { addLine(lines, r.item); draw(); });
+    $("#save").onclick = async (e) => {
+      if (!cust) return toast("Choose a customer", "err");
+      if (!lines.length) return toast("Add at least one item", "err");
+      if (kind !== "delivery" && lines.some((l) => !l.rate)) return toast("Enter a price for every item", "err");
+      const items = lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate }));
+      const v = (id) => ($(id) ? $(id).value : "");
+      try {
+        const r = await busy(e.currentTarget, () => opp ? call("crm.quote_opportunity", { name: opp, items: JSON.stringify(items) }, true)
+          : kind === "Quotation" || kind === "Sales Order" ? call("create_sales_doc", { data: { doctype: kind, customer: cust.id, delivery_date: v("#dd"), notes: v("#nt"), items } }, true)
+            : call("selling.create", { data: { kind: mode, customer: cust.id, warehouse: v("#wh"), due_date: v("#due"), po_no: v("#po"), notes: v("#nt"), items } }, true));
+        S.cache.sales = null; S.approvals = null;
+        toast(`${r.name} saved as a draft`, "ok");
+        location.replace("#/sales/doc/" + enc(r.doctype || kind) + "/" + enc(r.name));
+      } catch (err) { toast(err.message, "err"); }
+    };
+  }
+  async function viewSalesDoc(doctype, name) {
+    page("sales", header(name, doctype, "sales"), skel(4));
+    let d; try { d = await call("selling.document", { doctype, name }); } catch (e) { return failCard(e); }
+    const dateLbl = { Quotation: "Valid until", "Sales Order": "Deliver by", "Sales Invoice": "Due" }[doctype];
+    $("main").innerHTML = `<div class="card">${chipFor(d.status)}<div class="amount-xl">${money(d.grand_total, d.currency)}</div><b>${esc(d.customer_name)}</b>
+        <dl class="kv" style="margin-top:12px"><dt>Date</dt><dd>${esc(fmtDate(d.date))}</dd>${dateLbl && d.due_date ? `<dt>${dateLbl}</dt><dd>${esc(fmtDate(d.due_date))}</dd>` : ""}<dt>Before VAT</dt><dd>${money(d.net_total)}</dd><dt>VAT and taxes</dt><dd>${money(d.taxes)}</dd>${doctype === "Sales Invoice" && d.docstatus === 1 ? `<dt>Still owed</dt><dd>${money(d.outstanding, d.currency)}</dd>` : ""}<dt>Made by</dt><dd>${esc(d.owner)}</dd></dl>
+        ${d.docstatus === 0 ? `<p class="note">Waiting for a manager to approve.${d.deliver ? " The delivery note will be made then." : ""}</p>` : ""}</div>
+      ${d.can_approve ? `<button class="btn green" id="ap" style="margin-bottom:10px">Approve</button>` : ""}
+      ${d.next.map(([t, l], i) => `<button class="btn ${i ? "line" : ""}" data-next="${esc(t)}" style="margin-bottom:10px">${esc(l)}</button>`).join("")}
+      ${doctype === "Sales Invoice" && d.docstatus === 1 && d.outstanding > 0 ? `<a class="btn line" style="margin-bottom:10px" href="#/sales/pay/${enc(d.customer)}">${ICON.cash} Record a receipt</a>` : ""}
+      <div class="card"><h2>Items</h2><ul class="list">${d.items.map((i) => `<li><div class="main"><div class="t">${esc(i.item)}</div><div class="m">${i.qty} ${esc(i.uom || "")} × ${money(i.rate)}</div></div><div class="r">${money(i.amount)}</div></li>`).join("")}</ul></div>
+      ${d.payments.length ? `<div class="card"><h2>Paid by</h2><ul class="list">${d.payments.map((p) => `<li><div class="main"><div class="t">${esc(p.mode)}</div>${p.reference ? `<div class="m">${esc(p.reference)}</div>` : ""}</div><div class="r">${money(p.amount)}</div></li>`).join("")}</ul></div>` : ""}
+      <div class="btns two"><a class="btn line sm" target="_blank" href="/api/method/frappe.utils.print_format.download_pdf?doctype=${enc(doctype)}&name=${enc(name)}">${ICON.doc} PDF</a>${d.is_lead ? "" : `<a class="btn line sm" href="#/sales/c/${enc(d.customer)}">Customer</a>`}</div>`;
+    const ap = $("#ap");
+    if (ap) ap.onclick = async () => {
+      if (!await confirmSheet("Approve?", `${doctype} ${name}, ${money(d.grand_total, d.currency)} for ${d.customer_name}.${doctype === "Sales Invoice" ? " This posts it to the books." : doctype === "Delivery Note" ? " This takes the goods out of stock." : ""}`, "Approve", "green")) return;
+      try { const r = await busy(ap, () => call("selling.approve", { doctype, name }, true)); S.approvals = null; approvedToast(r); viewSalesDoc(doctype, name); } catch (e) { toast(e.message, "err"); }
+    };
+    $$("[data-next]").forEach((b) => b.onclick = async () => {
+      try { const r = await busy(b, () => call("selling.make_next", { doctype, name, target: b.dataset.next }, true)); S.approvals = null; toast(`${r.name} saved as a draft`, "ok"); location.hash = "#/sales/doc/" + enc(r.doctype) + "/" + enc(r.name); } catch (e) { toast(e.message, "err"); }
+    });
+  }
+  function approvedToast(r) {
+    if (r.delivery_error) sheet(`<h3>Invoice approved, goods not delivered</h3><p>${esc(r.name)} is posted. The delivery note couldn't be made:</p><p><b>${esc(r.delivery_error)}</b></p><p>When that's sorted, open the invoice and tap “Make delivery note”.</p><div class="btns"><button class="btn" data-ok>OK</button></div>`, (el, close) => { $("[data-ok]", el).onclick = close; });
+    else toast(r.delivery_note ? `Approved. ${r.delivery_note} ${r.delivered ? "delivered" : "saved as a draft"}` : `${r.name} approved`, "ok");
+  }
+
+  // ==================================================================== CRM
+  async function crmOptions() { return S.cache.crmOpt || (S.cache.crmOpt = await call("crm.form_options")); }
+  const visitLine = (v, who) => `<li><div class="main"><div class="t">${esc(who ? v.user_name : v.party_name)}</div><div class="m">${esc(fmtTime(v.check_in))}${v.check_out ? "–" + esc(fmtTime(v.check_out)) + " · " + v.minutes + " min" : " · still there"}${v.outcome ? " · " + esc(v.outcome) : ""}</div>${v.notes ? `<div class="m">${esc(v.notes)}</div>` : ""}</div><div class="r"><a class="pinl" target="_blank" href="${mapUrl(v.latitude, v.longitude)}">${IC2.pin} Map</a>${v.distance != null ? `<div class="m ${v.distance > 500 ? "neg" : ""}">${metres(v.distance)} from pin</div>` : ""}</div></li>`;
+  async function viewCRM() {
+    page("crm", header("CRM", "From first meeting to invoice"), skel(5));
+    let d; try { d = await call("crm.home"); } catch (e) { return failCard(e); }
+    const max = Math.max(1, ...d.stages.map(([, , s]) => s.count));
+    const v = d.open_visit;
+    $("main").innerHTML = `${v ? `<div class="card visit-on"><small>You're at</small><b>${esc(v.party_name)}</b><span>Since ${esc(fmtTime(v.check_in))}</span><a class="btn" href="#/crm/out">Check out</a></div>` : `<div class="btns two" style="margin-bottom:12px"><a class="btn" href="#/crm/visit">${IC2.pin} Check in</a><a class="btn line" href="#/crm/new-lead">+ New lead</a></div>`}
+      <div class="card"><h2>Pipeline</h2><div class="funnel">${d.stages.map(([k, l, s]) => `<a href="#/crm/stage/${k}"><span>${esc(l)}</span><i><u style="width:${Math.max(s.count ? 6 : 0, (s.count / max) * 100).toFixed(0)}%"></u></i><b>${s.count}</b><em>${s.amount ? money(s.amount, "", { compact: true, dp: 0 }) : ""}</em></a>`).join("")}</div></div>
+      ${d.tasks.length ? `<div class="card"><h2>Follow-ups</h2><ul class="list">${d.tasks.map((t) => `<li><button class="tickb" data-task="${esc(t.name)}" aria-label="Done"></button><a class="main plain" href="${t.reference_type === "Opportunity" ? "#/crm/opp/" + enc(t.reference_name) : "#/crm/p/" + t.reference_type + "/" + enc(t.reference_name)}"><div class="t">${esc(t.description)}</div><div class="m ${t.late ? "neg" : ""}">${t.date ? esc(fmtDate(t.date)) : ""}${t.late ? " · late" : ""}</div></a></li>`).join("")}</ul></div>` : ""}
+      <div class="card"><h2>My visits today ${d.is_manager ? `<a href="#/crm/team">Team</a>` : ""}</h2>${d.my_visits.length ? `<ul class="list">${d.my_visits.map((x) => visitLine(x)).join("")}</ul>` : `<div class="empty">No visits yet today</div>`}</div>`;
+    $$("[data-task]").forEach((b) => b.onclick = async () => { try { await call("crm.close_task", { name: b.dataset.task }, true); b.closest("li").remove(); toast("Done", "ok"); } catch (e) { toast(e.message, "err"); } });
+  }
+  async function viewStage(stage) {
+    const T = { leads: "Leads", opportunities: "Opportunities", quotations: "Quotations", orders: "Orders" };
+    page("crm", header(T[stage] || "CRM", "Open", "crm"), skel(5));
+    let d; try { d = await call("crm.pipeline", { stage }); } catch (e) { return failCard(e); }
+    const href = (r) => r.doctype === "Lead" ? "#/crm/p/Lead/" + enc(r.name) : r.doctype === "Opportunity" ? "#/crm/opp/" + enc(r.name) : "#/sales/doc/" + enc(r.doctype) + "/" + enc(r.name);
+    $("main").innerHTML = `${stage === "leads" ? `<a class="btn" style="margin-bottom:12px" href="#/crm/new-lead">+ New lead</a>` : ""}<div class="search">${ICON.search}<input id="q" type="search" placeholder="Search ${d.rows.length}"></div><div class="card" id="pl"></div>`;
+    const draw = (q) => { const rows = d.rows.filter((r) => !q || (r.title + r.name).toLowerCase().includes(q)); $("#pl").innerHTML = rows.length ? `<ul class="list">${rows.slice(0, 150).map((r) => `<li><a class="row" href="${href(r)}"><div class="main"><div class="t">${esc(r.title)}</div><div class="m">${esc(r.sub || "")}${r.date ? " · " + esc(fmtDate(r.date)) : ""}</div></div><div class="r">${r.amount ? money(r.amount, r.currency, { dp: 0 }) : ""}<div class="m">${chipFor(r.status)}</div></div></a></li>`).join("")}</ul>` : `<div class="empty"><b>Nothing here yet</b></div>`; };
+    draw(""); $("#q").oninput = (e) => draw(e.target.value.toLowerCase());
+  }
+  async function viewNewLead() {
+    page("crm", header("New lead", "Someone who may buy", "crm"), skel(4));
+    let o; try { o = await crmOptions(); } catch (e) { return failCard(e); }
+    const sel = (n, l, a) => a.length ? `<div class="field"><label>${l}</label><select name="${n}"><option value=""></option>${a.map((x) => `<option>${esc(x)}</option>`).join("")}</select></div>` : "";
+    $("main").innerHTML = `<form id="f" autocomplete="off"><div class="card"><div class="field"><label>Company</label><input name="company_name" placeholder="Business name"></div><div class="field"><label>Person</label><input name="lead_name" placeholder="Who you met"></div>
+      <div class="field"><label>Mobile</label><input name="mobile_no" type="tel" inputmode="tel" placeholder="0712 345 678"></div><div class="field"><label>Email</label><input name="email_id" type="email" inputmode="email"></div><div class="row2"><div class="field"><label>Town</label><input name="city"></div>${sel("source", "Heard from", o.sources)}</div><div class="field" style="margin:0"><label>What do they need?</label><textarea name="notes"></textarea></div></div>
+      <label class="toggle card"><span>I'm at their place now<small>Saves this location as their pin on the map</small></span><input type="checkbox" name="here"></label><button class="btn" type="submit">Save lead</button></form>`;
+    $("#f").onsubmit = async (e) => {
+      e.preventDefault(); const v = formData(e.target), btn = $("button[type=submit]", e.target);
+      if (!v.lead_name && !v.company_name) return toast("Enter the company or the person", "err");
+      try {
+        if (v.here) { const p = await needPosition(btn); Object.assign(v, { latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy }); }
+        const r = await busy(btn, () => call("crm.create_lead", { data: v }, true)); toast("Lead saved", "ok"); location.replace("#/crm/p/Lead/" + enc(r.name));
+      } catch (err) { toast(err.message, "err"); }
+    };
+  }
+  async function viewParty(type, name) {
+    page("crm", header(name, type, type === "Lead" ? "crm/stage/leads" : "crm"), skel(5));
+    let d; try { d = await call("crm.party", { party_type: type, name }); } catch (e) { return failCard(e); }
+    $(".top h1").textContent = d.title;
+    const act = [d.phone && `<a href="tel:${esc(d.phone)}">${IC2.phone}Call</a>`, d.whatsapp && `<a target="_blank" href="https://wa.me/${d.whatsapp}">${IC2.chat}WhatsApp</a>`, d.email && `<a target="_blank" href="mailto:${esc(d.email)}">${IC2.mail}Email</a>`, d.place && `<a target="_blank" href="https://www.google.com/maps/dir/?api=1&destination=${enc(d.place.latitude + "," + d.place.longitude)}">${IC2.pin}Directions</a>`].filter(Boolean);
+    $("main").innerHTML = `<div class="card"><b class="big">${esc(d.title)}</b><div class="m2">${[d.contact, d.phone, d.city || d.territory].filter(Boolean).map(esc).join(" · ")}</div>${d.status ? chipFor(d.status) : ""}${act.length ? `<div class="acts">${act.join("")}</div>` : ""}</div>
+      <div class="btns two" style="margin-bottom:12px"><a class="btn" href="#/crm/visit/${type}/${enc(name)}">${IC2.pin} Check in</a><a class="btn line" href="#/crm/new-opp/${type}/${enc(name)}">+ Opportunity</a></div>
+      ${d.customer ? `<a class="card linkc" href="#/sales/c/${enc(d.customer)}">Now a customer: <b>${esc(d.customer)}</b> ›</a>` : d.can_convert ? `<button class="btn line" id="conv" style="margin-bottom:12px">Make this a customer</button>` : ""}
+      ${d.notes.length ? `<div class="card"><h2>Notes</h2>${d.notes.map((n) => `<p class="noteline">${esc(n)}</p>`).join("")}</div>` : ""}
+      <div class="card"><h2>Opportunities</h2>${d.opportunities.length ? `<ul class="list">${d.opportunities.map((o) => `<li><a class="row" href="#/crm/opp/${enc(o.name)}"><div class="main"><div class="t">${o.amount ? money(o.amount, o.currency, { dp: 0 }) : esc(o.name)}</div><div class="m">${esc(o.sales_stage || "")}${o.expected_closing ? " · closing " + esc(fmtDate(o.expected_closing)) : ""}</div></div><div class="r">${chipFor(o.status)}</div></a></li>`).join("")}</ul>` : `<div class="empty">None yet</div>`}</div>
+      ${d.quotations.length ? `<div class="card"><h2>Quotations</h2><ul class="list">${d.quotations.map((q) => `<li><a class="row" href="#/sales/doc/Quotation/${enc(q.name)}"><div class="main"><div class="t">${esc(q.name)}</div><div class="m">${esc(fmtDate(q.transaction_date))}</div></div><div class="r">${money(q.amount, q.currency, { dp: 0 })}<div class="m">${chipFor(q.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}
+      <div class="card"><h2>Visits</h2>${d.visits.length ? `<ul class="list">${d.visits.map((v) => `<li class="vd">${esc(fmtDate(v.check_in))}</li>` + visitLine(v, true)).join("")}</ul>` : `<div class="empty">No visits yet</div>`}</div>
+      <button class="btn line sm" id="pin">${IC2.pin} ${d.place ? "Move their pin to where I am" : "Pin their location here"}</button>`;
+    const cv = $("#conv"); if (cv) cv.onclick = async () => { try { const r = await busy(cv, () => call("crm.lead_to_customer", { name }, true)); S.cache.sell = S.cache.sales = null; toast("Customer created", "ok"); location.hash = "#/sales/c/" + enc(r.name); } catch (e) { toast(e.message, "err"); } };
+    $("#pin").onclick = async (e) => { const b = e.currentTarget; if (d.place && !await confirmSheet("Move the pin?", `${d.title}'s pin will move to where you are standing now.`, "Move it")) return; try { const p = await needPosition(b); await call("crm.set_place", { data: { party_type: type, party: name, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy } }, true); toast("Location saved", "ok"); viewParty(type, name); } catch (err) { toast(err.message, "err"); } };
+  }
+  async function viewVisit(type, name) {
+    page("crm", header("Check in", "Your location is recorded once, now", name ? `crm/p/${type}/${enc(name)}` : "crm"), skel(3));
+    let who = null, leads = [], o;
+    try {
+      if (name) { const d = await call("crm.party", { party_type: type, name }); who = { type, id: name, title: d.title, pinned: !!d.place }; }
+      [leads, o] = await Promise.all([call("crm.pipeline", { stage: "leads" }).then((r) => r.rows), sellOptions()]);
+    } catch (e) { return failCard(e); }
+    $("main").innerHTML = `<button type="button" class="pickbtn" id="cu"><small>Who are you visiting?</small><b></b></button><div class="card"><div class="field" style="margin:0"><label>Purpose</label><div class="chipset" id="pp">${["Sales call", "Demo", "Delivery", "Collect payment", "Support"].map((p) => `<button type="button">${p}</button>`).join("")}</div></div></div>
+      <label class="toggle card" id="sv" ${who && who.pinned ? "hidden" : ""}><span>Save as their location<small>If they have no pin on the map yet</small></span><input type="checkbox" checked></label><button class="btn" id="go">${IC2.pin} Check in now</button><p class="note">Your location is read when you check in and when you check out, not in between.</p>`;
+    let purpose = "";
+    const show = () => { $("#cu b").textContent = who ? who.title : "Choose a lead or customer"; $("#cu").classList.toggle("set", !!who); }; show();
+    $("#cu").onclick = () => pickSheet("Lead or customer", [...leads.map((l) => ({ id: l.name, title: l.title, sub: "Lead", type: "Lead" })), ...o.customers.map((c) => ({ id: c.name, title: c.customer_name, sub: "Customer", type: "Customer" }))], (r) => { who = r; $("#sv").hidden = false; show(); });
+    $$("#pp button").forEach((b) => b.onclick = () => { purpose = b.textContent; $$("#pp button").forEach((x) => x.classList.toggle("on", x === b)); });
+    $("#go").onclick = async (e) => {
+      const b = e.currentTarget; if (!who) return toast("Choose who you're visiting", "err");
+      try { const p = await needPosition(b); const r = await busy(b, () => call("crm.check_in", { data: { party_type: who.type, party: who.id, purpose, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, save_place: $("#sv").hidden || $("#sv input").checked ? 1 : 0 } }, true));
+        toast(r.distance != null ? `Checked in, ${metres(r.distance)} from their pin` : "Checked in", "ok"); location.replace("#/crm"); } catch (err) { toast(err.message, "err"); }
+    };
+  }
+  async function viewCheckOut() {
+    page("crm", header("Check out", "How did it go?", "crm"), skel(3));
+    let d, o; try { [d, o] = await Promise.all([call("crm.home"), crmOptions()]); } catch (e) { return failCard(e); }
+    const v = d.open_visit; if (!v) return (location.hash = "#/crm");
+    const holder = { file: null }; let outcome = "";
+    $("main").innerHTML = `<div class="card"><small class="m2">Visit to</small><b class="big">${esc(v.party_name)}</b><div class="m2">Since ${esc(fmtTime(v.check_in))}${v.purpose ? " · " + esc(v.purpose) : ""}</div></div>
+      <div class="card"><div class="field"><label>Outcome</label><div class="chipset" id="oc">${o.outcomes.map((x) => `<button type="button">${esc(x)}</button>`).join("")}</div></div><div class="field"><label>Notes</label><textarea id="nt" placeholder="What was agreed?"></textarea></div><div class="field" style="margin:0"><label>Follow up on</label><input type="date" id="fu" min="${today()}"></div></div>
+      ${photoField("Add a photo")}<button class="btn" id="go">Check out</button>`;
+    wirePhoto($("main"), holder);
+    $$("#oc button").forEach((b) => b.onclick = () => { outcome = b.textContent; $$("#oc button").forEach((x) => x.classList.toggle("on", x === b)); });
+    $("#go").onclick = async (e) => {
+      const b = e.currentTarget; if (!outcome) return toast("Choose the outcome", "err");
+      try {
+        const r = await busy(b, async () => { const p = await getPosition(); return call("crm.check_out", { data: { name: v.name, outcome, notes: $("#nt").value, next_follow_up: $("#fu").value, latitude: p ? p.latitude : "", longitude: p ? p.longitude : "", accuracy: p ? p.accuracy : "", file_name: holder.file && holder.file.name, file_data: holder.file && holder.file.data } }, true); });
+        toast(`Visit saved, ${r.minutes} min`, "ok"); location.replace("#/crm");
+      } catch (err) { toast(err.message, "err"); }
+    };
+  }
+  async function viewNewOpp(type, name) {
+    page("crm", header("New opportunity", "A sale you're working on", `crm/p/${type}/${enc(name)}`), skel(3));
+    let o, s; try { [o, s] = await Promise.all([crmOptions(), sellOptions()]); } catch (e) { return failCard(e); }
+    const lines = [], cur = s.currency;
+    $("main").innerHTML = `<div class="card"><h2>What are they buying? <button type="button" class="linkbtn" id="add">+ Add item</button></h2><div id="cart"></div></div><div class="card"><div class="field amount"><label>Expected value (${esc(cur)})</label><input id="am" inputmode="decimal" placeholder="0"></div><div class="row2"><div class="field"><label>Expected close</label><input type="date" id="ec" min="${today()}"></div><div class="field"><label>Stage</label><select id="st"><option value=""></option>${o.stages.map((x) => `<option>${esc(x)}</option>`).join("")}</select></div></div><div class="field" style="margin:0"><label>Notes</label><textarea id="nt"></textarea></div></div><button class="btn" id="go">Save opportunity</button>`;
+    let typed = false; $("#am").oninput = () => { typed = true; };
+    const draw = wireCart($("#cart"), lines, cur, true, () => { if (!typed) { const t = lines.reduce((a, l) => a + l.qty * l.rate, 0); $("#am").value = t ? r2(t) : ""; } });
+    $("#add").onclick = () => pickSheet("Add item", itemRows(s.items, cur), (r) => { addLine(lines, r.item); draw(); });
+    $("#go").onclick = async (e) => {
+      const amount = num($("#am").value); if (!amount && !lines.length) return toast("Add items or an expected value", "err");
+      try { const r = await busy(e.currentTarget, () => call("crm.create_opportunity", { data: { party_type: type, party: name, amount, expected_closing: $("#ec").value, sales_stage: $("#st").value, notes: $("#nt").value, items: lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate })) } }, true)); toast("Opportunity saved", "ok"); location.replace("#/crm/opp/" + enc(r.name)); } catch (err) { toast(err.message, "err"); }
+    };
+  }
+  async function viewOpp(name) {
+    page("crm", header("Opportunity", name, "crm/stage/opportunities"), skel(4));
+    let d, o; try { [d, o] = await Promise.all([call("crm.opportunity", { name }), crmOptions()]); } catch (e) { return failCard(e); }
+    const open = ["Open", "Replied", "Quotation"].includes(d.status);
+    $("main").innerHTML = `<div class="card">${chipFor(d.status)}<div class="amount-xl">${money(d.amount, d.currency, { dp: 0 })}</div><a class="plain" href="#/crm/p/${d.party_type}/${enc(d.party)}"><b>${esc(d.title)}</b> ›</a><dl class="kv" style="margin-top:12px">${d.expected_closing ? `<dt>Expected close</dt><dd>${esc(fmtDate(d.expected_closing))}</dd>` : ""}<dt>Owner</dt><dd>${esc(d.owner)}</dd></dl>${open ? `<div class="field" style="margin:10px 0 0"><label>Stage</label><select id="st"><option value=""></option>${o.stages.map((x) => `<option ${x === d.stage ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div>` : ""}</div>
+      ${d.quotations.length ? `<div class="card"><h2>Quotations</h2><ul class="list">${d.quotations.map((q) => `<li><a class="row" href="#/sales/doc/Quotation/${enc(q)}"><div class="main"><div class="t">${esc(q)}</div></div><div class="r">›</div></a></li>`).join("")}</ul></div>` : ""}
+      ${open ? `<a class="btn" href="#/crm/quote/${enc(name)}" style="margin-bottom:10px">${d.quotations.length ? "Make another quotation" : "Make a quotation"}</a>` : ""}
+      ${d.items.length ? `<div class="card"><h2>Items</h2><ul class="list">${d.items.map((i) => `<li><div class="main"><div class="t">${esc(i.item)}</div><div class="m">${i.qty} × ${money(i.rate)}</div></div><div class="r">${money(i.qty * i.rate)}</div></li>`).join("")}</ul></div>` : ""}
+      ${d.notes.length ? `<div class="card"><h2>Notes</h2>${d.notes.map((n) => `<p class="noteline">${esc(n)}</p>`).join("")}</div>` : ""}
+      ${open ? `<button class="btn line" id="lost">Mark as lost</button>` : ""}`;
+    const st = $("#st"); if (st) st.onchange = async () => { try { await call("crm.update_opportunity", { name, sales_stage: st.value }, true); toast("Stage updated", "ok"); } catch (e) { toast(e.message, "err"); } };
+    const lost = $("#lost"); if (lost) lost.onclick = () => sheet(`<h3>Why was it lost?</h3><div class="chipset" id="lr">${[...new Set([...o.lost_reasons, "Price too high", "Chose a competitor", "No budget", "No response"])].map((x) => `<button type="button">${esc(x)}</button>`).join("")}</div>`, (el, close) => $$("#lr button", el).forEach((b) => b.onclick = async () => { try { await call("crm.update_opportunity", { name, lost_reason: b.textContent }, true); close(); toast("Marked as lost"); viewOpp(name); } catch (e) { toast(e.message, "err"); } }));
+  }
+  async function viewTeam(date) {
+    page("crm", header("Team visits", "Where everyone has been", "crm"), skel(4));
+    let d; try { d = await call("crm.team_visits", { date: date || today() }); } catch (e) { return failCard(e); }
+    const n = d.people.reduce((s, p) => s + p.visits.length, 0);
+    $("main").innerHTML = `<div class="card"><div class="field" style="margin:0"><label>Day</label><input type="date" id="dt" value="${esc(d.date)}" max="${today()}"></div></div>${n ? `<p class="note">${n} visit${n > 1 ? "s" : ""} by ${d.people.length} ${d.people.length > 1 ? "people" : "person"}</p>` : `<div class="card empty"><b>No visits on this day</b></div>`}${d.people.map((p) => `<div class="card"><h2>${esc(p.user_name)} <small>${p.visits.length}</small></h2><ul class="list">${p.visits.map((v) => visitLine(v)).join("")}</ul></div>`).join("")}`;
+    $("#dt").onchange = (e) => viewTeam(e.target.value);
+  }
+
+  // ==================================================================== POINT OF SALE
+  // The basket survives a sign-out (it is kept on this phone, for this user, until the sale is done).
+  const POSKEY = () => "aqiq_pos_" + (S.boot ? S.boot.user : "");
+  const newId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(36).slice(2, 12));
+  function posCart() {
+    if (!S.pos) { let c = null; try { c = JSON.parse(localStorage.getItem(POSKEY()) || "null"); } catch (e) { /* ignore */ } S.pos = c && Array.isArray(c.lines) ? c : { id: newId(), lines: [], customer: null, pays: [] }; }
+    return S.pos;
+  }
+  function savePos() { try { localStorage.setItem(POSKEY(), JSON.stringify(S.pos)); } catch (e) { /* ignore */ } }
+  function clearPos() { S.pos = null; try { localStorage.removeItem(POSKEY()); } catch (e) { /* ignore */ } }
+  async function posSetup() { return S.cache.pos || (S.cache.pos = await call("pos.setup", { profile: S.posProfile || "" })); }
+  async function viewPOS() {
+    page("sales", header("Point of sale", "Till", "sales"), skel(4));
+    let p; try { p = await posSetup(); } catch (e) { return failCard(e); }
+    if (!p.profiles.length) { $("main").innerHTML = `<div class="card empty"><b>No till is set up for you</b>In ERPNext, an accounts manager creates a <b>POS Profile</b> with the warehouse, price list and payment methods, and adds you to it.</div>`; return; }
+    const cart = posCart(), cur = p.currency; cart.profile = p.profile;
+    $(".top .sub") && ($(".top .sub").textContent = p.profile);
+    $("main").innerHTML = `<div class="posbar"><div class="search">${ICON.search}<input id="q" type="search" placeholder="Search or type a barcode" enterkeyhint="search"></div>${canScan ? `<button class="scanb" id="sc" aria-label="Scan barcode">${IC2.scan}</button>` : ""}<a class="scanb" href="#/pos/today" aria-label="Today's sales">${ICON.chart}</a></div>
+      ${p.profiles.length > 1 ? `<div class="chipset" id="tl">${p.profiles.map((x) => `<button class="${x === p.profile ? "on" : ""}">${esc(x)}</button>`).join("")}</div>` : ""}<div class="pgrid" id="pg"></div>`;
+    const inCart = (n) => { const l = cart.lines.find((x) => x.item_code === n); return l ? l.qty : 0; };
+    const bar = () => { const n = cart.lines.reduce((s, l) => s + l.qty, 0), t = cart.lines.reduce((s, l) => s + l.qty * l.rate, 0); $$(".paybar").forEach((x) => x.remove()); if (n) document.body.insertAdjacentHTML("beforeend", `<a class="paybar" href="#/pos/pay"><span><b>${r2(n)}</b> item${n === 1 ? "" : "s"}</span><strong>${money(t, cur)}</strong><em>Checkout ›</em></a>`); document.body.classList.toggle("has-paybar", !!n); };
+    const add = (it) => { if (!it.rate && !p.allow_rate_change) return toast(`${it.item_name} has no price on this price list`, "err"); addLine(cart.lines, it); savePos(); buzz(8); draw($("#q").value); };
+    const draw = (q) => {
+      const ql = (q || "").trim().toLowerCase();
+      const rows = p.items.filter((i) => !ql || (i.item_name + " " + i.name + " " + i.item_group + " " + i.barcodes.join(" ")).toLowerCase().includes(ql)).slice(0, 80);
+      $("#pg").innerHTML = rows.map((i) => { const n = inCart(i.name); return `<button class="pitem ${n ? "on" : ""}" data-n="${esc(i.name)}">${i.image ? `<img src="${esc(i.image)}" alt="" loading="lazy">` : ""}<b>${esc(i.item_name)}</b><span>${i.rate ? money(i.rate, cur) : "No price"}</span><small class="${i.stock != null && i.stock <= 0 ? "neg" : ""}">${i.stock == null ? "Service" : i.stock + " in stock"}</small>${n ? `<i>${n}</i>` : ""}</button>`; }).join("") || `<div class="card empty" style="grid-column:1/-1">Nothing matches</div>`;
+      $$(".pitem").forEach((b) => b.onclick = () => add(p.items.find((i) => i.name === b.dataset.n)));
+      bar();
+    };
+    const code = (c) => { const it = p.items.find((i) => i.barcodes.includes(c) || i.name === c); if (it) { add(it); toast(`${it.item_name} added`, "ok"); return true; } toast("No item has that barcode", "err"); return false; };
+    $("#q").oninput = (e) => draw(e.target.value);
+    $("#q").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); const v = e.target.value.trim(); if (p.items.some((i) => i.barcodes.includes(v)) && code(v)) { e.target.value = ""; draw(""); } } };
+    const sc = $("#sc"); if (sc) sc.onclick = () => scanSheet(code);
+    $$("#tl button").forEach((b) => b.onclick = () => { S.posProfile = b.textContent; S.cache.pos = null; clearPos(); viewPOS(); });
+    draw("");
+  }
+  async function viewPay() {
+    page("sales", header("Checkout", "", "pos"), skel(4));
+    let p; try { p = await posSetup(); } catch (e) { return failCard(e); }
+    const cart = posCart(), cur = p.currency; if (!cart.lines.length) return (location.hash = "#/pos");
+    let total = 0, ready = false, seq = 0;
+    const kindOf = (m) => (p.modes.find((x) => x.mode === m) || {}).kind;
+    if (!cart.customer) cart.customer = p.customer ? { id: p.customer, title: (p.customers.find((c) => c.name === p.customer) || {}).customer_name || p.customer } : null;
+    $("main").innerHTML = `<button type="button" class="pickbtn" id="cu"><small>Customer</small><b></b></button><div class="card"><h2>Basket <a href="#/pos">+ Add</a></h2><div id="cart"></div>${p.allow_discount ? `<div class="field" style="margin:10px 0 0"><label>Discount (${esc(cur)})</label><input id="ds" inputmode="decimal" value="${esc(cart.discount || "")}" placeholder="0"></div>` : ""}</div>
+      <div class="card" id="sum"></div><div class="card"><h2>Payment</h2><div class="chipset" id="md">${p.modes.map((m) => `<button type="button" data-m="${esc(m.mode)}">${esc(m.mode)}</button>`).join("")}</div><div id="pays"></div><div id="left"></div></div><button class="btn green" id="done" disabled>Complete sale</button><button class="btn line" id="void" style="margin-top:10px">Empty the basket</button>`;
+    const cust = () => { $("#cu b").textContent = cart.customer ? cart.customer.title : "Choose a customer"; $("#cu").classList.toggle("set", !!cart.customer); };
+    const paid = () => r2(cart.pays.reduce((s, x) => s + num(x.amount), 0));
+    const locked = () => cart.pays.some((x) => x.request);
+    const state = () => {
+      const left = r2(total - paid());
+      $("#left").innerHTML = !ready ? "" : left > 0 ? `<div class="left">Still to pay <b>${money(left, cur)}</b></div>` : left < 0 ? `<div class="left ok">Change <b>${money(-left, cur)}</b></div>` : `<div class="left ok">Paid in full</div>`;
+      $("#done").disabled = !(ready && cart.customer && left <= 0 && cart.pays.length && !cart.pays.some((x) => x.waiting)); savePos();
+    };
+    const quote = async () => {
+      const my = ++seq; ready = false; state(); $("#sum").innerHTML = `<div class="skel" style="height:54px;margin:0"></div>`;
+      try {
+        const q = await call("pos.quote", { data: { profile: p.profile, customer: cart.customer && cart.customer.id, discount: num(cart.discount), items: cart.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, ...(p.allow_rate_change ? { rate: l.rate } : {}) })) } }, true);
+        if (my !== seq) return; total = q.total; ready = true;
+        $("#sum").innerHTML = `<dl class="kv"><dt>Before VAT</dt><dd>${money(q.net_total)}</dd><dt>VAT and taxes</dt><dd>${money(q.taxes)}</dd>${q.discount ? `<dt>Discount</dt><dd>−${money(q.discount)}</dd>` : ""}</dl><div class="total in"><span>Total</span><b>${money(total, cur)}</b></div>`;
+        if (cart.pays.length === 1 && !cart.pays[0].request && !cart.pays[0].typed) { cart.pays[0].amount = total; pays(); }
+      } catch (e) { if (my === seq) $("#sum").innerHTML = `<div class="neg">${esc(e.message)}</div>`; }
+      state();
+    };
+    const pays = () => {
+      $("#pays").innerHTML = cart.pays.map((x, i) => { const k = kindOf(x.mode); return `<div class="payrow" data-i="${i}"><div class="cl-top"><b>${esc(x.mode)}</b>${x.request ? "" : `<button type="button" class="cl-x" data-del aria-label="Remove">×</button>`}</div>
+        <input data-am inputmode="decimal" value="${esc(x.amount)}" aria-label="Amount" ${x.request ? "readonly" : ""}>
+        ${x.request ? `<div class="stk ${x.waiting ? "" : "ok"}">${x.waiting ? `<span class="spin"></span> Waiting for the customer to enter their PIN` : `✓ Paid${x.receipt ? " · " + esc(x.receipt) : ""}`}</div>` : k === "mpesa" ? `${p.stk ? `<div class="stkrow"><input data-ph type="tel" inputmode="tel" placeholder="Customer's phone" value="${esc(x.phone || "")}"><button type="button" class="btn green sm" data-stk>Send prompt</button></div><p class="note">or type the code from their message</p>` : ""}<input data-ref placeholder="M-PESA code, e.g. TLM4XXXXXX" maxlength="10" autocapitalize="characters" value="${esc(x.reference || "")}">` : k === "bank" ? `<input data-ref placeholder="Approval or reference number" value="${esc(x.reference || "")}">` : `<div class="chipset">${[...new Set([total, Math.ceil(total / 100) * 100, Math.ceil(total / 500) * 500, Math.ceil(total / 1000) * 1000])].filter((v) => v > 0).slice(0, 4).map((v) => `<button type="button" data-q="${v}">${money(v)}</button>`).join("")}</div>`}</div>`; }).join("");
+      $$(".payrow").forEach((row) => {
+        const i = Number(row.dataset.i), x = cart.pays[i];
+        const d = $("[data-del]", row); if (d) d.onclick = () => { cart.pays.splice(i, 1); pays(); };
+        $("[data-am]", row).oninput = (e) => { x.amount = num(e.target.value); x.typed = true; state(); };
+        const rf = $("[data-ref]", row); if (rf) rf.oninput = (e) => { x.reference = e.target.value.toUpperCase().trim(); savePos(); };
+        $$("[data-q]", row).forEach((b) => b.onclick = () => { x.amount = Number(b.dataset.q); x.typed = true; pays(); });
+        const ph = $("[data-ph]", row); if (ph) ph.oninput = (e) => { x.phone = e.target.value; };
+        const sk = $("[data-stk]", row); if (sk) sk.onclick = async () => {
+          try { const r = await busy(sk, () => call("mpesa.prompt", { phone: x.phone || "", amount: x.amount, profile: p.profile }, true)); x.request = r.request; x.waiting = true; pays(); poll(x); } catch (e) { toast(e.message, "err"); }
+        };
+      });
+      state();
+    };
+    const poll = async (x) => {
+      for (let n = 0; n < 40 && S.pos === cart && x.request; n++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        let r; try { r = await call("mpesa.status", { request: x.request }); } catch (e) { if (S.signingOut) return; continue; }
+        if (r.status === "Paid") { x.waiting = false; x.receipt = r.receipt; buzz([10, 40, 10]); toast("M-PESA payment received", "ok"); savePos(); if ($("#pays")) pays(); return; }
+        if (r.status === "Failed") { x.request = null; x.waiting = false; savePos(); toast(r.result || "The customer didn't complete the payment", "err"); if ($("#pays")) pays(); return; }
+      }
+      if (x.waiting) { x.waiting = false; x.stale = true; x.lastRequest = x.request; x.request = null; savePos(); if ($("#pays")) { pays(); toast("No answer yet. Check the customer's phone, then type the code if they paid.", "err"); } }
+    };
+    const draw = wireCart($("#cart"), cart.lines, cur, !!p.allow_rate_change, () => { if (!cart.lines.length) { clearPos(); location.hash = "#/pos"; return; } savePos(); quote(); });
+    cust(); pays(); cart.pays.filter((x) => x.waiting && x.request).forEach(poll); void draw;
+    $("#cu").onclick = () => pickSheet("Customer", p.customers.map((c) => ({ id: c.name, title: c.customer_name, sub: c.mobile_no || "" })), (r) => { cart.customer = { id: r.id, title: r.title }; cust(); quote(); });
+    const ds = $("#ds"); if (ds) ds.onchange = () => { cart.discount = num(ds.value); quote(); };
+    $$("#md button").forEach((b) => b.onclick = () => { const m = b.dataset.m; if (cart.pays.some((x) => x.mode === m) && kindOf(m) === "cash") return; cart.pays.push({ mode: m, amount: Math.max(0, r2(total - paid())), reference: "" }); pays(); });
+    $("#void").onclick = async () => { if (locked()) return toast("An M-PESA payment is linked to this basket. Finish the sale.", "err"); if (await confirmSheet("Empty the basket?", "The items will be removed. Nothing has been posted.", "Empty it", "red")) { clearPos(); location.hash = "#/pos"; } };
+    $("#done").onclick = async (e) => {
+      try {
+        const r = await busy(e.currentTarget, () => call("pos.sell", { data: { client_id: cart.id, profile: p.profile, customer: cart.customer.id, discount: num(cart.discount), items: cart.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, ...(p.allow_rate_change ? { rate: l.rate } : {}) })), payments: cart.pays.map((x) => ({ mode: x.mode, amount: num(x.amount), reference: x.reference, request: x.request || null })) } }, true));
+        clearPos(); S.cache.pos = S.cache.sell = null; S.receipt = r; location.replace("#/pos/receipt/" + enc(r.name));
+      } catch (err) { toast(err.message, "err"); state(); }
+    };
+  }
+  async function viewReceipt(name) {
+    page("sales", header("Sale complete", name, "pos"), skel(3));
+    let r = S.receipt && S.receipt.name === name ? S.receipt : null;
+    const fresh = !!r; S.receipt = null;
+    if (!r) { try { r = await call("pos.receipt", { name }); } catch (e) { return failCard(e); } $(".top h1").textContent = "Receipt"; }
+    const line = (a, b, c) => `<div class="${c || ""}"><span>${a}</span><span>${b}</span></div>`;
+    $("main").innerHTML = `${fresh ? `<div class="soldt">${TICK}${r.change ? `<b>Give ${money(r.change, r.currency)} change</b>` : `<b>${money(r.total, r.currency)} paid</b>`}</div>` : ""}
+      <div class="receipt"><h3>${esc(r.company)}</h3>${r.tax_id ? `<p>PIN ${esc(r.tax_id)}</p>` : ""}${r.phone ? `<p>${esc(r.phone)}</p>` : ""}<p>${esc(r.name)}<br>${esc(fmtDate(r.date))} ${esc(r.time)} · ${esc(r.cashier)}<br>${esc(r.customer)}</p><hr>
+        ${r.items.map((i) => `<div><span>${esc(i.item)}<small>${i.qty} × ${money(i.rate)}</small></span><span>${money(i.amount)}</span></div>`).join("")}<hr>${line("Before VAT", money(r.net_total))}${r.taxes.map((t) => line(esc(t.label), money(t.amount))).join("")}${r.discount ? line("Discount", "−" + money(r.discount)) : ""}${line("TOTAL", money(r.total, r.currency), "tt")}<hr>
+        ${r.payments.map((p) => line(esc(p.mode) + (p.reference ? `<small>${esc(p.reference)}</small>` : ""), money(p.amount))).join("")}${r.change ? line("Change", money(r.change)) : ""}<p>Thank you</p></div>
+      <a class="btn" href="#/pos">New sale</a><div class="btns two" style="margin-top:10px"><button class="btn line sm" id="pr">${IC2.print} Print</button><button class="btn line sm" id="sh">${IC2.chat} Send</button></div>`;
+    $("#pr").onclick = () => window.print();
+    $("#sh").onclick = async () => {
+      const text = `${r.company}\nReceipt ${r.name}, ${fmtDate(r.date)} ${r.time}\n\n${r.items.map((i) => `${i.item}: ${i.qty} × ${money(i.rate)} = ${money(i.amount)}`).join("\n")}\n\nTotal ${money(r.total, r.currency)}\nPaid by ${r.payments.map((p) => p.mode + (p.reference ? " " + p.reference : "")).join(", ")}\n\nThank you.`;
+      try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast("Receipt copied", "ok"); } } catch (e) { /* cancelled */ }
+    };
+  }
+  async function viewPosToday() {
+    page("sales", header("My sales today", "", "pos"), skel(4));
+    let p, d; try { p = await posSetup(); d = await call("pos.today", { profile: p.profile }); } catch (e) { return failCard(e); }
+    $("main").innerHTML = `<div class="kpis"><div class="kpi big"><div class="l">Sold today</div><div class="v">${money(d.total, d.currency, { dp: 0 })}</div><div class="s">${d.count} sale${d.count === 1 ? "" : "s"} · ${esc(p.profile)}</div></div></div>
+      <div class="card" style="margin-top:12px"><h2>Takings to hand over</h2>${d.takings.length ? `<ul class="list">${d.takings.map((t) => `<li><div class="main"><div class="t">${esc(t.mode)}</div></div><div class="r">${money(t.amount, d.currency)}</div></li>`).join("")}</ul>` : `<div class="empty">No sales yet</div>`}</div>
+      ${d.sales.length ? `<div class="card"><h2>Sales</h2><ul class="list">${d.sales.map((s) => `<li><a class="row" href="#/pos/receipt/${enc(s.name)}"><div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.time)} · ${esc(s.customer)}</div></div><div class="r">${money(s.total)}</div></a></li>`).join("")}</ul></div>` : ""}`;
+  }
+
   // ------------------------------------------------------------------ router
   function route() {
     if (!S.boot) return;
+    document.body.classList.remove("has-paybar"); $$(".paybar").forEach((x) => x.remove());
     $$(".scrim").forEach((s) => s.remove());
     let h = location.hash.replace(/^#\/?/, "");
     if (h.indexOf("?") > -1) { const q = h.split("?")[1]; h = h.split("?")[0]; if (/(^|&)ai=1/.test(q)) setTimeout(() => openAssistant(), 400); }
@@ -1076,9 +1504,33 @@
       case "sales":
         if (!can("sales")) return deny();
         if (b === "c" && c) return viewCustomer(c);
-        if (b === "new" && c) return viewNewSalesDoc(c, parts[3]);
+        if (b === "new" && c) return viewSell(c, parts[3]);
+        if (b === "doc" && c && parts[3]) return viewSalesDoc(c, parts[3]);
         if (b === "pay") return viewPayment(c);
         return viewSales();
+      case "sell":
+        if (!can("sales") || (b === "invoice" && !can("invoice")) || (b === "delivery" && !can("delivery"))) return deny();
+        return viewSell(b, c);
+      case "dues": if (!can("sales")) return deny(); return b ? viewDue(b) : viewDues();
+      case "crm":
+        if (!can("crm")) return deny();
+        if (b === "stage" && c) return viewStage(c);
+        if (b === "new-lead") return viewNewLead();
+        if (b === "p" && parts[3]) return viewParty(c, parts[3]);
+        if (b === "opp" && c) return viewOpp(c);
+        if (b === "new-opp" && parts[3]) return viewNewOpp(c, parts[3]);
+        if (b === "quote" && c) return viewSell("Quotation", null, c);
+        if (b === "visit") return viewVisit(c, parts[3]);
+        if (b === "out") return viewCheckOut();
+        if (b === "team") return can("team") ? viewTeam() : deny();
+        return viewCRM();
+      case "pos":
+        if (!can("pos")) return deny();
+        if (b === "pay") return viewPay();
+        if (b === "receipt" && c) return viewReceipt(c);
+        if (b === "today") return viewPosToday();
+        return viewPOS();
+      case "more": return viewMore();
       default: return deny();
     }
   }
@@ -1105,7 +1557,7 @@
   }
   function sessLimits() {
     const x = (S.boot && S.boot.session) || {};
-    return { idle: (x.idle_seconds || 300) * 1000, bg: (x.background_seconds != null ? x.background_seconds : 30) * 1000, max: (x.max_seconds || 3600) * 1000 };
+    return { idle: (x.idle_seconds || 300) * 1000, bg: (x.background_seconds != null ? x.background_seconds : 30) * 1000, grace: (x.grace_seconds != null ? x.grace_seconds : 180) * 1000, max: (x.max_seconds || 3600) * 1000 };
   }
   function markActive() {
     S.lastActive = Date.now();
@@ -1115,6 +1567,22 @@
     }
   }
   ["pointerdown", "keydown", "touchstart", "scroll"].forEach((ev) => document.addEventListener(ev, markActive, { passive: true, capture: true }));
+
+  // Taking a receipt photo, or reading a payslip or attachment, hides the app through no fault of
+  // the user. The tap that starts it allows a longer absence, for that one absence only.
+  document.addEventListener("click", (e) => {
+    if (!S.boot || !e.target.closest) return;
+    const desk = e.target.closest("[data-desk]"), outside = e.target.closest('input[type="file"], a[target="_blank"]');
+    S.toDeskAt = desk ? Date.now() : 0;
+    if (outside) {
+      S.graceAt = Date.now();
+      call("session.ping", {}, true).then((i) => { if (i) S.boot.session = i; }).catch(() => {});   // start the server's idle clock from now
+    } else if (!e.target.closest("label")) S.graceAt = 0;
+  }, true);
+  function awayLimit() {
+    const L = sessLimits();
+    return S.graceAway ? Math.max(L.bg, L.grace) : L.bg;
+  }
 
   function showExpiryWarning() {
     if (S.warnOpen) return; S.warnOpen = true;
@@ -1144,25 +1612,30 @@
     if (!S.boot || S.signingOut) return;
     if (document.hidden) {
       S.hiddenAt = Date.now();
-      if (sessLimits().bg === 0) signOutTo("background");
+      S.graceAway = !!S.graceAt && S.hiddenAt - S.graceAt < 60000; S.graceAt = 0;
+      if (Date.now() - (S.toDeskAt || 0) < 5000) return;   // moving to full ERPNext, not leaving
+      if (awayLimit() === 0) signOutTo("background");
       return;
     }
     const away = S.hiddenAt ? Date.now() - S.hiddenAt : 0;
     S.hiddenAt = 0;
-    if (away > sessLimits().bg) return signOutTo("background");
+    if (away > awayLimit()) return signOutTo("background");
     if (away > sessLimits().idle) return signOutTo("idle");
     S.lastActive = Date.now();
   });
   // app closed / swiped away / page unloaded → end the session immediately
-  window.addEventListener("pagehide", () => { if (S.boot && !S.signingOut) { endSessionBeacon(); S.ended = true; } });
+  // (except when the user chose "Open full ERPNext", which carries on with the same sign-in)
+  window.addEventListener("pagehide", () => {
+    if (Date.now() - (S.toDeskAt || 0) < 5000) { S.toDesk = true; return; }
+    if (S.boot && !S.signingOut) { endSessionBeacon(); S.ended = true; } });
   // a page restored from the browser's back/forward cache must not reuse the ended session
-  window.addEventListener("pageshow", (e) => { if (e.persisted && (S.ended || S.boot)) location.replace("/m?signed_out=expired"); });
+  window.addEventListener("pageshow", (e) => { if (e.persisted && S.toDesk) location.replace("/m"); else if (e.persisted && (S.ended || S.boot)) location.replace("/m?signed_out=expired"); });
 
   async function start() {
     try {
       S.boot = await call("boot");
     } catch (e) {
-      app.innerHTML = `<div class="splash"><img src="${esc(CFG.logo || "")}" alt=""><div class="card empty" style="max-width:320px"><b>Couldn't start</b>${esc(e.message)}<br><br><a class="btn" href="/m">Try again</a></div></div>`;
+      app.innerHTML = `<div class="splash">${pulseMark("splash-mark")}<div class="card empty" style="max-width:320px"><b>Couldn't start</b>${esc(e.message)}<br><br><a class="btn" href="/m">Try again</a></div></div>`;
       return;
     }
     const enter = () => {

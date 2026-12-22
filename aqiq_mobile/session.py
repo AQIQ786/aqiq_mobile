@@ -6,7 +6,9 @@ Face ID on an enrolled phone) and ends automatically:
 - idle (no taps that reach the server) for longer than  aqiq_session_idle_minutes  (default 5)
 - older than                                              aqiq_session_max_minutes  (default 60)
 - the app is closed, or left in the background for longer than
-  aqiq_background_logout_seconds (default 30) — signalled by the phone, see end()
+  aqiq_background_logout_seconds (default 30) — signalled by the phone, see end().
+  While the user is taking a receipt photo or reading a payslip or attachment opened from
+  the app, aqiq_document_grace_seconds (default 180) applies instead.
 
 The server enforces the idle and maximum limits on every data request, so they hold even
 if the phone is tampered with. When a limit is reached the Frappe session is logged out
@@ -16,7 +18,8 @@ screen.
 Change the limits (optional):
     bench --site <site> set-config aqiq_session_idle_minutes 5
     bench --site <site> set-config aqiq_session_max_minutes 60
-    bench --site <site> set-config aqiq_background_logout_seconds 30
+    bench --site <site> set-config aqiq_background_logout_seconds 30   (0 = at once)
+    bench --site <site> set-config aqiq_document_grace_seconds 180
 """
 
 import time
@@ -32,11 +35,18 @@ class SessionExpired(frappe.AuthenticationError):
 	http_status_code = 401
 
 
+def _seconds(key, default):
+	"""A site setting in seconds. 0 is a valid value, so only a missing one uses the default."""
+	value = frappe.conf.get(key)
+	return max(0, cint(default if value in (None, "") else value))
+
+
 def limits():
 	return {
 		"idle": max(60, cint(frappe.conf.get("aqiq_session_idle_minutes") or 5) * 60),
 		"max": max(300, cint(frappe.conf.get("aqiq_session_max_minutes") or 60) * 60),
-		"background": max(0, cint(frappe.conf.get("aqiq_background_logout_seconds") or 30)),
+		"background": _seconds("aqiq_background_logout_seconds", 30),
+		"grace": _seconds("aqiq_document_grace_seconds", 180),
 	}
 
 
@@ -98,6 +108,7 @@ def info():
 	return {
 		"idle_seconds": lim["idle"],
 		"background_seconds": lim["background"],
+		"grace_seconds": lim["grace"],
 		"max_seconds": lim["max"],
 		"expires_in": int(max(0, lim["max"] - (now - float(data.get("start", now))))),
 	}

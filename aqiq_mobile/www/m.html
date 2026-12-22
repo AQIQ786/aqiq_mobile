@@ -9,18 +9,19 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Aqiq Pulse">
 <title>Aqiq Pulse</title>
-<link rel="manifest" href="/assets/aqiq_mobile/manifest.json">
-<link rel="icon" href="/assets/aqiq_mobile/icons/icon-192.png">
-<link rel="apple-touch-icon" href="/assets/aqiq_mobile/icons/apple-touch-icon.png">
+<link rel="manifest" href="/assets/aqiq_mobile/manifest.json?v={{ app_version }}">
+<link rel="icon" href="/assets/aqiq_mobile/icons/icon-192.png?v={{ app_version }}">
+<link rel="apple-touch-icon" href="/assets/aqiq_mobile/icons/apple-touch-icon.png?v={{ app_version }}">
 <link rel="stylesheet" href="/assets/aqiq_mobile/css/mobile.css?v={{ app_version }}">
 </head>
 <body>
 {% if guest %}
 <div class="signin">
   <div class="head">
-    <div class="ahlan">أَهْلًا وَسَهْلًا</div>
+    <div class="greet"><span lang="en">Welcome</span><i></i><span lang="sw">Karibu</span><span class="ar" lang="ar" dir="rtl">أَهْلًا وَسَهْلًا</span><i></i><span class="hi" lang="hi">स्वागत है</span></div>
+    <div class="greet-more"><span lang="fr">Bienvenue</span><span lang="es">Bienvenidos</span><span lang="zh">欢迎</span></div>
     <div class="orn"><i></i></div>
-    <img class="mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-app-icon.svg" alt="Aqiq Pulse">
+    <picture><source srcset="/assets/aqiq_mobile/icons/aqiq-pulse-mark.svg?v={{ app_version }}" media="(prefers-reduced-motion: reduce)"><img class="mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-mark-animated.svg?v={{ app_version }}" alt="Aqiq Pulse"></picture>
     <div class="word">Aqiq <b>Pulse</b></div>
     <div class="co">{{ company_name }}</div>
   </div>
@@ -38,6 +39,7 @@
         <button class="eye" type="button" id="eye" aria-label="Show password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
     <a class="forgot" href="/login?redirect-to=/m#forgot">Forgot password?</a>
     <button class="btn" type="submit" id="go" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 16l4-4-4-4"/><path d="M18 12H9"/></svg><span>Sign in</span></button>
+    <div class="credit"><b>Powered by <i>Jawhar AI</i></b><span>A product of Aqiq Solutions Limited</span></div>
     <div class="ver">Aqiq Pulse v{{ app_version }}</div>
   </form>
 </div>
@@ -101,7 +103,7 @@
 </script>
 {% else %}
 <div id="app">
-  <div class="splash"><img class="splash-mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-app-icon.svg" alt="Aqiq Pulse"><div class="splash-name"><span>Aqiq <b>Pulse</b></span><svg viewBox="0 0 120 24" class="pulse-line"><path d="M0 12h34l6-9 8 18 7-14 5 5h60"/></svg></div><div class="orn" style="width:220px"><i></i></div><div class="spin"></div></div>
+  <div class="splash"><picture><source srcset="/assets/aqiq_mobile/icons/aqiq-pulse-mark.svg?v={{ app_version }}" media="(prefers-reduced-motion: reduce)"><img class="splash-mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-mark-animated.svg?v={{ app_version }}" alt="Aqiq Pulse"></picture><div class="splash-name"><span>Aqiq <b>Pulse</b></span><svg viewBox="0 0 120 24" class="pulse-line"><path d="M0 19H24L34 9L37 12L50 2L63 12L66 9L73 17L112 3"/></svg></div><div class="orn" style="width:220px"><i></i></div><div class="spin"></div><div class="credit"><b>Powered by <i>Jawhar AI</i></b><span>A product of Aqiq Solutions Limited</span></div></div>
 </div>
 <script>
   window.AQIQ = {

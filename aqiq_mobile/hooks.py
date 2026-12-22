@@ -17,9 +17,11 @@ standard_navbar_items = [
 	},
 ]
 
-# Creates the "Jawhar AI User" role (who may use the AI assistant)
+# Creates the "Jawhar AI User" role and two hidden Sales Invoice fields
 after_install = "aqiq_mobile.setup.after_install"
-after_migrate = "aqiq_mobile.setup.ensure_roles"
+after_migrate = "aqiq_mobile.setup.after_migrate"
 
 # banking-style session expiry: remember when each login session was created
 on_session_creation = "aqiq_mobile.session.on_session_creation"
+
+before_uninstall = "aqiq_mobile.setup.before_uninstall"
