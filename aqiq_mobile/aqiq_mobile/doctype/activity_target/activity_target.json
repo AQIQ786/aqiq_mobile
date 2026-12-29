@@ -1,0 +1,147 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 14:10:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "apply_to",
+  "employee",
+  "designation",
+  "department",
+  "title",
+  "cb1",
+  "from_date",
+  "disabled",
+  "sb1",
+  "items"
+ ],
+ "fields": [
+  {
+   "fieldname": "apply_to",
+   "fieldtype": "Select",
+   "label": "Targets for",
+   "options": "Employee\nDesignation\nDepartment",
+   "default": "Department",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "depends_on": "eval:doc.apply_to=='Employee'",
+   "mandatory_depends_on": "eval:doc.apply_to=='Employee'"
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "label": "Designation",
+   "options": "Designation",
+   "depends_on": "eval:doc.apply_to=='Designation'",
+   "mandatory_depends_on": "eval:doc.apply_to=='Designation'"
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department",
+   "depends_on": "eval:doc.apply_to=='Department'",
+   "mandatory_depends_on": "eval:doc.apply_to=='Department'"
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "read_only": 1,
+   "hidden": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "Starts on",
+   "reqd": 1,
+   "default": "Today",
+   "in_list_view": 1,
+   "description": "To change a target later, add a new one with a new start date. The new list replaces the old one in full, and past results keep the old targets."
+  },
+  {
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "sb1",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Targets",
+   "options": "Activity Target Item",
+   "reqd": 1,
+   "description": "If someone has more than one target for the same activity, the employee's own target is used first, then the designation's, then the department's."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-22 14:10:00.000000",
+ "modified_by": "Administrator",
+ "module": "Aqiq Mobile",
+ "name": "Activity Target",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "ATG-.#####",
+ "title_field": "title",
+ "track_changes": 1
+}

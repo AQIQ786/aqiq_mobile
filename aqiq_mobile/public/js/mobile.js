@@ -70,6 +70,7 @@
     return status === 403 ? "You don't have permission to do that." : "Something went wrong (" + status + ").";
   }
   async function call(method, args, post) {
+    const view = S.view;
     let url = (method.indexOf(".") > -1 ? "/api/method/aqiq_mobile." : API) + method;
     const init = { credentials: "same-origin", headers: { Accept: "application/json", "X-Frappe-CSRF-Token": CFG.csrf || "" } };
     if (post) {
@@ -90,8 +91,9 @@
       showLock();
       throw new Error("Unlock with your fingerprint or face to continue.");
     }
+    if (!post && view !== S.view && !/^(boot|approvals|alerts\.|bio\.|session\.)/.test(method)) return new Promise(() => {});   // the person has moved to another screen
     if (!res.ok) throw new Error(parseError(body, res.status));
-    S.lastServer = Date.now();
+    if (!/^(alerts\.poll|chat\.(inbox|messages))$/.test(method)) S.lastServer = Date.now();   // refreshing alerts and chat doesn't keep the session alive
     return body ? body.message : null;
   }
 
@@ -105,19 +107,21 @@
     document.body.appendChild(t);
     setTimeout(() => t.remove(), kind === "err" ? 5200 : 2600);
   }
-  function sheet(html, onMount) {
+  function sheet(html, onMount, hold) {
     const scrim = document.createElement("div");
     scrim.className = "scrim";
     scrim.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`;
     let closed = false;
     const close = () => {
       if (closed) return; closed = true;
+      done();
       if (REDUCED) { scrim.remove(); return; }
       scrim.classList.add("closing");
       setTimeout(() => scrim.remove(), 220);
     };
-    scrim.addEventListener("click", (e) => { if (e.target === scrim) close(); });
+    scrim.addEventListener("click", (e) => { if (e.target === scrim && !hold) close(); });
     document.body.appendChild(scrim);
+    const done = overlay(close, hold);
     buzz(5);
     if (onMount) onMount(scrim, close);
     return close;
@@ -222,7 +226,7 @@
 
   // Material-style ripple + haptic on tappable things.
   document.addEventListener("pointerdown", (e) => {
-    const el = e.target.closest(".btn, .quick a, .list a.row, .tabs a, .punch, .seg button, .back, .avatar");
+    const el = e.target.closest(".btn, .quick a, .gtiles a, .list a.row, .tabs a, .jewel, .menu a, .nowrow, .talkrow, .punch, .seg button, .back, .avatar");
     if (!el || REDUCED) return;
     const r = el.getBoundingClientRect();
     const size = Math.max(r.width, r.height) * 1.2;
@@ -233,7 +237,7 @@
     el.style.overflow = "hidden";
     el.appendChild(s);
     setTimeout(() => s.remove(), 600);
-    if (el.matches(".tabs a, .quick a, .punch")) buzz(6);
+    if (el.matches(".tabs a, .quick a, .gtiles a, .punch")) buzz(6);
   }, { passive: true });
 
   // Header gets a shadow once you scroll.
@@ -280,20 +284,50 @@
 
   // ------------------------------------------------------------------ shell
   function can(k) { return !!(S.boot && S.boot.can && S.boot.can[k]); }
-  function tabs(active) {
-    const all = [["home", "Home", ICON.home], can("sales") && ["sales", "Sales", ICON.cart], can("crm") && ["crm", "CRM", IC2.people], (can("approve") || can("expenses")) && ["approvals", "Approvals", ICON.check], can("expenses") && ["expenses", "Expenses", ICON.receipt], can("hr") && ["hr", "Me", ICON.user]].filter(Boolean);
-    const t = all.length > 5 ? [...all.slice(0, 4), ["more", "More", IC2.grid]] : all;
-    if (!t.some(([k]) => k === active)) active = "more";
-    const n = S.approvals ? S.approvals.length : 0;
-    return `<nav class="tabs">${t.map(([k, l, ic]) => `<a href="#/${k}" class="${active === k ? "on" : ""}">${ic}<span>${l}</span>${k === "approvals" && n ? `<span class="dot">${n > 99 ? "99+" : n}</span>` : ""}</a>`).join("")}</nav>`;
+  // Two-tone icons drawn for Aqiq Pulse: a soft body, a clear outline and one amber detail.
+  const D = (body, line, spark) => `<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><g class="b">${body}</g>${line}<g class="s">${spark}</g></svg>`;
+  const NAV = {
+    home: D('<path d="M5 12.5 14 4.5l9 8V22a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/>', '<path d="M3 14 14 4.2 25 14"/><path d="M5.6 12v10a2 2 0 0 0 2 2h12.8a2 2 0 0 0 2-2V12"/>', '<path d="M14 12.6l3.4 3.2L14 20.4l-3.4-4.6z"/>'),
+    sales: D('<path d="M5.5 9.5h17l1.2 12a2 2 0 0 1-2 2.3H6.3a2 2 0 0 1-2-2.3z"/>', '<path d="M5.5 9.5h17l1.2 12a2 2 0 0 1-2 2.3H6.3a2 2 0 0 1-2-2.3z"/><path d="M9.8 9V8a4.2 4.2 0 0 1 8.4 0v1"/>', '<path d="M9.8 14.5a4.2 4.2 0 0 0 8.4 0"/>'),
+    crm: D('<circle cx="11" cy="9.5" r="4.6"/><path d="M3 23.5a8 8 0 0 1 16 0z"/>', '<circle cx="11" cy="9.5" r="4.6"/><path d="M3 23.5a8 8 0 0 1 16 0z"/>', '<path d="M19 5.4a4.4 4.4 0 0 1 0 8.2M22 17.4a8 8 0 0 1 3 6.1"/>'),
+    approvals: D('<path d="M6 4h11l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/>', '<path d="M22 13v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>', '<path d="M9 13.2l4 4L24 6"/>'),
+    expenses: D('<path d="M4 9h18a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>', '<path d="M4 8.500V22a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V11a2 2 0 0 0-2-2H5.500a2.300 2.300 0 0 1 0-4.600H20V9"/>', '<path d="M24 14.200h-4.600a2.300 2.300 0 0 0 0 4.600H24"/>'),
+    hr: D('<rect x="4" y="7" width="20" height="17" rx="3"/>', '<rect x="4" y="7" width="20" height="17" rx="3"/><circle cx="14" cy="13.6" r="2.8"/><path d="M9 21a5 5 0 0 1 10 0"/>', '<path d="M11.500 7V4.200h5V7"/>'),
+    alerts: D('<path d="M7 12a7 7 0 0 1 14 0c0 6 2.500 7.500 2.500 7.500h-19S7 18 7 12z"/>', '<path d="M7 12a7 7 0 0 1 14 0c0 6 2.500 7.500 2.500 7.500h-19S7 18 7 12z"/>', '<path d="M11.600 23a2.600 2.600 0 0 0 4.800 0"/>'),
+  };
+  // Home, the two places this person works in most, and their own page. Everything else is one tap away in the Menu.
+  const BZ = (f, c) => `<img class="${c || "bzi"}" src="/assets/aqiq_mobile/icons/${f}.svg?v=${encodeURIComponent(CFG.version || "")}" alt="">`;   // the Baraza mark
+  const chatName = () => (S.boot && S.boot.chat_name) || "Baraza";
+  function tabItems() {
+    const mid = [can("sales") && ["sales", "Sales"], can("approve") && ["approvals", "Approvals"], can("crm") && ["crm", "Clients"], can("expenses") && ["expenses", "Expenses"], can("expenses") && ["approvals", "Approvals"], can("chat") && can("hr") && ["hr", "Me"]].filter(Boolean).filter((x, i, a) => a.findIndex((y) => y[0] === x[0]) === i).slice(0, 2);
+    const last = can("chat") ? ["chat", chatName()] : can("hr") ? ["hr", "Me"] : ["alerts", "Alerts"];
+    const [m1, m2] = mid;
+    return [["home", "Home"], m1, ["menu", "Menu"], m2, last].filter(Boolean);
   }
+  function tabs(active) {
+    const t = tabItems(), n = S.approvals ? S.approvals.length : 0;
+    let at = t.findIndex(([k]) => k === active); if (at < 0) at = t.findIndex(([k]) => k === "menu");
+    const v = encodeURIComponent(CFG.version || "");
+    const cell = ([k, l]) => k === "menu"
+      ? `<button type="button" class="jewel" data-menu aria-label="Menu"><img src="/assets/aqiq_mobile/icons/aqiq-pulse-mark-light.svg?v=${v}" alt=""><span>Menu</span></button>`
+      : `<a href="#/${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${k === "chat" ? BZ("baraza-small", "bzbar") : NAV[k]}<span>${l}</span>${k === "approvals" && n ? `<span class="dot">${n > 99 ? "99+" : n}</span>` : k === "alerts" && S.unread ? `<span class="dot">${S.unread}</span>` : k === "chat" && S.chatUnread ? `<span class="dot">${S.chatUnread > 99 ? "99+" : S.chatUnread}</span>` : ""}</a>`;
+    // the heartbeat runs along the top of the bar and beats above the screen you are on
+    const x = (at + 0.5) * (100 / t.length) * 4;
+    const beat = `M0 16H${(x - 21).toFixed(1)}l5-3 4 6 6-17 7 21 5-10 4 3H400`;
+    return `<nav class="tabs" data-at="${at}"><svg class="beat" viewBox="0 0 400 28" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="${beat}" vector-effect="non-scaling-stroke"/></svg>${t.map(cell).join("")}</nav>`;
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("[data-menu]")) menuSheet(); });
+  const BELL = I('<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>');
+  const bell = () => `<a class="bell" href="#/alerts" aria-label="Alerts">${BELL}${S.unread ? `<span class="dot">${S.unread > 99 ? "99+" : S.unread}</span>` : ""}</a>`;
+  const ARROW = I('<path d="M19 12H5M11 5.5 4.5 12l6.5 6.5"/>');
   function header(title, sub, back) {
     const b = S.boot || {};
     const av = b.user_image ? `<img src="${esc(b.user_image)}" alt="">` : esc(initials(b.full_name));
-    return `<header class="top">${back ? `<button class="back" onclick="history.length>1?history.back():location.hash='#/${back}'" aria-label="Back">‹</button>` : ""}
+    return `<header class="top"><button class="back" data-back="${esc(back || "home")}" aria-label="Back">${ARROW}</button>
       <div style="flex:1;min-width:0"><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>
-      ${back ? "" : `<button class="avatar" data-profile aria-label="Profile">${av}</button>`}</header>`;
+      ${back ? "" : bell() + `<button class="avatar" data-profile aria-label="Profile">${av}</button>`}</header>`;
   }
+  document.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("[data-back]"); if (b) leaving(() => goBack(b.dataset.back)); });
   function page(active, headHtml, body) {
     swap(`${headHtml}<main>${body}</main>${tabs(active)}`, () => {
       const p = $("[data-profile]");
@@ -304,13 +338,16 @@
     const b = S.boot;
     const bioHtml = await bioSettingsHtml();
     sheet(`<div style="text-align:center;margin:4px 0 14px"><img class="sheet-mark" src="/assets/aqiq_mobile/icons/aqiq-pulse-mark-light.svg?v=${encodeURIComponent(CFG.version || "")}" alt=""><div class="pulse-word on-light">Aqiq <b>Pulse</b></div></div><h3>${esc(b.full_name)}</h3><p>${esc(b.user)}${b.employee ? " · " + esc(b.employee.designation || b.employee.name) : ""}<br>${esc(b.company)}</p>
+      <div class="sizes"><b>Text size</b><div class="seg">${SIZES.map(([k, l], i) => `<button type="button" data-size="${k}" class="${sizeNow() === k ? "on" : ""}" style="font-size:${13 + i * 2}px">${l}</button>`).join("")}</div></div>
       ${bioHtml}
-      <div class="btns" style="margin-top:14px"><a class="btn line" href="/app" data-desk>Open full ERPNext</a><button class="btn red" data-logout>Log out</button></div>
+      <div class="btns" style="margin-top:14px"><button class="btn line" data-tour>Show me around</button><a class="btn line" href="/app" data-desk>Open full ERPNext</a><button class="btn red" data-logout>Log out</button></div>
       <div class="credit"><b>Powered by <i>Jawhar AI</i></b><span>A product of Aqiq Solutions Limited</span></div><p class="note" style="text-align:center;margin-top:4px">Aqiq Pulse v${esc(CFG.version || "")}</p>`, (el, close) => {
       $("[data-logout]", el).onclick = async () => {
         try { await fetch("/api/method/logout", { credentials: "same-origin" }); } catch (e) { /* ignore */ }
         location.href = "/m";
       };
+      $$("[data-size]", el).forEach((b) => b.onclick = () => { try { localStorage.setItem("aqiq_size", b.dataset.size); } catch (e) { /* ignore */ } $$("[data-size]", el).forEach((x) => x.classList.toggle("on", x === b)); applySize(); });
+      $("[data-tour]", el).onclick = () => { here.hash = "#/home"; setTimeout(() => tour(true), 600); };
       const en = $("[data-enrol]", el);
       if (en) en.onclick = async () => { close(); await enrollThisPhone(); };
       $$("[data-rm]", el).forEach((btn) => btn.onclick = async () => {
@@ -323,40 +360,190 @@
     });
   }
 
+  // Every feature the person may use, by category. Home and "All features" both show this.
+  function featureGroups() {
+    const n = S.approvals ? S.approvals.length : 0;
+    const groups = [
+      ["Sell", ICON.cart, [
+        [can("pos"), "#/pos", "Point of sale", IC2.till],
+        [can("invoice"), "#/sell/invoice", "Invoice", ICON.receipt],
+        [can("delivery"), "#/sell/delivery", "Delivery note", IC2.truck],
+        [can("quote"), "#/sell/Quotation", "Quotation", ICON.doc],
+        [can("order"), "#/sell/Sales%20Order", "Sales order", ICON.cart],
+        [can("pos"), "#/pos/today", "Today's sales", ICON.clock]]],
+      ["Customers and visits", IC2.people, [
+        [can("crm"), "#/crm/new-lead", "New lead", IC2.plus],
+        [can("crm"), "#/crm/visit", "Visit check-in", IC2.pin],
+        [can("crm"), "#/crm", "Leads and deals", IC2.people],
+        [can("sales"), "#/sales", "Customers", ICON.user],
+        [can("dues"), "#/dues", "Dues", IC2.dues],
+        [can("team"), "#/crm/team", "Team visits", IC2.pin]]],
+      ["Money and approvals", ICON.cash, [
+        [can("receipt"), "#/sales/pay", "Record receipt", ICON.cash],
+        [can("expenses"), "#/expenses/new", "New expense", ICON.camera],
+        [can("expenses"), "#/expenses", "My expenses", ICON.receipt],
+        [can("approve") || can("expenses"), "#/approvals", "Approvals", ICON.check, n]]],
+      ["My work", ICON.user, [
+        [can("hr"), "#/hr", "Check in / out", ICON.clock],
+        [can("hr"), "#/hr/leave", "Apply leave", ICON.plane],
+        [can("hr"), "#/hr/advance", "Salary advance", ICON.hand],
+        [can("chat"), "#/chat", chatName(), BZ("baraza-small"), S.chatUnread],
+        [1, "#/alerts", "Alerts", BELL, S.unread]]],
+    ];
+    return groups.map(([title, icon, items]) => [title, icon, items.filter((x) => x[0])]);
+  }
+  // What each one is for, in plain words, and other words people may type for it (Kiswahili included).
+  const HELP = {
+    "#/pos": ["Sell now and take the payment", "pos till shop cash duka uza mauzo mpesa"],
+    "#/sell/invoice": ["Bill a customer", "ankara bill sale uza"],
+    "#/sell/delivery": ["Goods leaving for a customer", "dispatch peleka mzigo"],
+    "#/sell/Quotation": ["Give a customer a price", "quote bei price offer"],
+    "#/sell/Sales%20Order": ["A customer has agreed to buy", "order oda"],
+    "#/pos/today": ["What you've sold and must hand over", "takings cash leo"],
+    "#/crm/new-lead": ["Add someone who may buy", "prospect mteja mpya client"],
+    "#/crm/visit": ["Record that you're at a client's place", "location gps tembelea ziara"],
+    "#/crm": ["Follow people from first talk to sale", "crm pipeline opportunity follow up"],
+    "#/sales": ["Find a customer and what they owe", "wateja client"],
+    "#/dues": ["Who owes us, and how late they are", "ageing debt deni overdue"],
+    "#/crm/team": ["Where the team has been today", "timu"],
+    "#/sales/pay": ["A customer has paid us", "payment malipo risiti cheque mpesa money in"],
+    "#/expenses/new": ["You spent money for the company", "gharama risiti petty cash spend money out purchase"],
+    "#/expenses": ["What you spent and whether it's approved", "gharama"],
+    "#/approvals": ["Say yes or no to what's waiting", "approve idhinisha kubali"],
+    "#/hr": ["Start or end your work day", "clock attendance kazi fika toka"],
+    "#/hr/leave": ["Ask for days off", "likizo ruhusa off holiday sick"],
+    "#/hr/advance": ["Ask for part of your salary early", "mshahara advance loan mkopo"],
+    "#/chat": ["Talk to a colleague or the whole team", "chat message team sms whatsapp ongea ujumbe baraza write"],
+    "#/alerts": ["What's new for you", "notification ujumbe"],
+  };
+  function uses() { try { return JSON.parse(localStorage.getItem("aqiq_uses") || "{}"); } catch (e) { return {}; } }
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest(".gtiles a, .menu a[data-f]"); if (!a) return;
+    try { const u = uses(), h = a.getAttribute("href"); u[h] = (u[h] || 0) + 1; localStorage.setItem("aqiq_uses", JSON.stringify(u)); } catch (x) { /* ignore */ }
+  }, true);
+
+  // The jewel: one place to find and do anything.
+  function menuSheet() {
+    const groups = featureGroups().filter((g) => g[2].length), all = groups.flatMap((g) => g[2]);
+    const u = uses(), often = all.filter((x) => (u[x[1]] || 0) > 2).sort((a, b) => u[b[1]] - u[a[1]]).slice(0, 3);
+    const row = ([, h, l, ic, badge]) => `<a href="${h}" data-f><span class="ic">${ic}</span><span class="tx"><b>${esc(l)}</b><small>${esc((HELP[h] || [""])[0])}</small></span>${badge ? `<i class="badge">${badge > 99 ? "99+" : badge}</i>` : `<em>›</em>`}</a>`;
+    const people = can("sales");
+    sheet(`<div class="menu"><h3>What do you want to do?</h3>
+      <div class="search">${ICON.search}<input type="search" data-q autocomplete="off" placeholder="${people ? "Type anything, or a customer's name" : "Type anything"}"></div>
+      ${aiAvailable() ? `<button type="button" class="askj" data-ai><span class="ai-av">${SPARK}</span><span class="tx"><b>Ask ${esc(aiName())}</b><small data-aiq>Type, speak or snap a receipt</small></span><em>›</em></button>` : ""}
+      <div data-l></div></div>`, (el, close) => {
+      const box = $("[data-l]", el), q = $("[data-q]", el), aq = $("[data-aiq]", el);
+      const head = (t, rows) => rows.length ? `<h4>${esc(t)}</h4><div class="mlist">${rows.map(row).join("")}</div>` : "";
+      const draw = async () => {
+        const t = q.value.trim().toLowerCase();
+        if (aq) aq.textContent = t ? `“${q.value.trim()}”` : "Type, speak or snap a receipt";
+        if (!t) { box.innerHTML = head("You use these most", often) + groups.map((g) => head(g[0], g[2])).join(""); return; }
+        const words = t.split(/\s+/), hit = all.filter((x) => { const s = (x[2] + " " + (HELP[x[1]] || []).join(" ")).toLowerCase(); return words.every((w) => s.includes(w)); });
+        box.innerHTML = head("Things you can do", hit) + `<div data-c></div>`;
+        const none = () => { if (!hit.length && !$("[data-c] a", box)) box.innerHTML = `<div class="empty"><b>Nothing matches</b>Try another word${aiAvailable() ? `, or ask ${esc(aiName())}` : ""}.</div>`; };
+        if (!people || t.length < 2) return none();
+        try {
+          const list = await customersList(); if (q.value.trim().toLowerCase() !== t || !$("[data-c]", box)) return;
+          const c = list.filter((x) => (x.customer_name || x.name).toLowerCase().includes(t)).slice(0, 8);
+          $("[data-c]", box).innerHTML = c.length ? `<h4>Customers</h4><div class="mlist">${c.map((x) => `<a href="#/sales/c/${encodeURIComponent(x.name)}"><span class="ic">${ICON.user}</span><span class="tx"><b>${esc(x.customer_name || x.name)}</b><small>${x.outstanding ? money(x.outstanding, S.boot.currency, { dp: 0 }) + " owed" : "Nothing owed"}</small></span><em>›</em></a>`).join("")}</div>` : "";
+        } catch (e) { /* the features still show */ }
+        none();
+      };
+      q.oninput = draw; draw();
+      const ai = $("[data-ai]", el); if (ai) ai.onclick = () => { const t = q.value.trim(); close(); setTimeout(() => openAssistant(t), 60); };
+    });
+  }
+
+  // Baraza's own place on Home: who has written, or an invitation to talk.
+  function chatLine() {
+    const n = S.chatUnread || 0, w = (S.today && S.today.chat_from) || [];
+    return !n ? "Talk to a colleague or the whole team" : `${n > 99 ? "99+" : n} new ${n === 1 ? "message" : "messages"}${w.length ? ` · ${w.join(", ")}` : ""}`;
+  }
+  const chatCard = () => !can("chat") ? "" : `<a class="bzcard ${S.chatUnread ? "new" : ""}" href="#/chat">${BZ("baraza-mark", "bzbig")}<span class="tx"><b class="pulse-word">${esc(chatName())}</b><small>${esc(chatLine())}</small></span><em>${S.chatUnread ? "Read" : "Open"} ›</em></a>`;
+  function drawChatCard() { const c = $(".bzcard"); if (c) c.outerHTML = chatCard(); }
+
+  function moduleGroups() {
+    const usable = featureGroups().map(([t, i, items]) => [t, i, items.filter((x) => x[1] !== "#/chat")]);   // Baraza has its own card on Home
+    // Alerts alone don't need a category: the bell is always at the top.
+    if (usable[3][2].length === 1 && usable.slice(0, 3).some((g) => g[2].length)) usable.pop();
+    return usable.map(([title, icon, on]) => {
+      return on.length ? `<section class="group"><h2>${icon}${title}</h2><div class="gtiles${on.length !== 4 ? " g3" : ""}">${on.map(([, h, l, ic, badge]) => `<a href="${h}"><span class="ic">${ic}${badge ? `<i class="badge">${badge > 99 ? "99+" : badge}</i>` : ""}</span>${esc(l)}</a>`).join("")}</div></section>` : "";
+    }).join("");
+  }
+
   // ------------------------------------------------------------------ HOME
   async function viewHome() {
     const b = S.boot;
     const first = String(b.full_name || "").split(" ")[0];
     const dateStr = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-    const q = [];
-    if (can("pos")) q.push(["#/pos", "Point of sale", IC2.till, "c-blue"]);
-    if (can("invoice")) q.push(["#/sell/invoice", "New invoice", ICON.receipt, "c-teal"]);
-    if (can("crm")) q.push(["#/crm/visit", "Visit check-in", IC2.pin, "c-gold"]);
-    if (can("approve") || can("expenses")) q.push(["#/approvals", "Approvals", ICON.check, "c-teal", "approvals"]);
-    if (can("sales")) q.push(["#/dues", "Dues", IC2.dues, "c-coral"]);
-    if (can("expenses")) q.push(["#/expenses/new", "New expense", ICON.camera, "c-blue"]);
-    if (can("delivery") && !can("invoice")) q.push(["#/sell/delivery", "Delivery note", IC2.truck, "c-sky"]);
-    if (can("hr")) q.push(["#/hr", "Check in / out", ICON.clock, "c-gold"]);
-    if (can("hr")) q.push(["#/hr/leave", "Apply leave", ICON.plane, "c-violet"]);
-    if (can("crm")) q.push(["#/crm/new-lead", "New lead", IC2.plus, "c-blue"]);
-    if (can("sales")) q.push(["#/sell/Quotation", "Quotation", ICON.doc, "c-teal"]);
-    if (can("sales")) q.push(["#/sales", "Customers", IC2.people, "c-sky"]);
-    q.push(["#/more", "All features", IC2.grid, "c-sky"]);
-    const n = S.approvals ? S.approvals.length : 0;
-    const quick = `<div class="quick">${(q.length > 9 ? [...q.slice(0, 8), q[q.length - 1]] : q).map(([h, l, ic, c, badge]) => `<a href="${h}"><span class="ic ${c}">${ic}</span>${esc(l)}${badge && n ? `<span class="badge">${n}</span>` : ""}</a>`).join("")}</div>`;
-
     const install = S.deferredInstall ? `<div class="card install"><div class="main"><b>Install Aqiq on this phone</b>Opens full screen from your home screen.</div><button class="btn" data-install>Install</button></div>` : "";
 
-    swap(`<header class="top home-top"><div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px">${pulseMark("head-mark")}<h1 class="pulse-word">Aqiq <b>Pulse</b></h1></div><button class="avatar" data-profile>${b.user_image ? `<img src="${esc(b.user_image)}" alt="">` : esc(initials(b.full_name))}</button></header>
-      <div class="hero"><div class="stripes"></div><div class="hello">${greeting()}, ${esc(first)}</div><div class="date">${esc(dateStr)}</div><div class="orn"><i></i></div></div>
-      <main>${quick}${install}<div id="dash"></div><div id="home-more"></div></main>${tabs("home")}`);
+    swap(`<header class="top home-top"><div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px">${pulseMark("head-mark")}<h1 class="pulse-word">Aqiq <b>Pulse</b></h1></div>${bell()}<button class="avatar" data-profile>${b.user_image ? `<img src="${esc(b.user_image)}" alt="">` : esc(initials(b.full_name))}</button></header>
+      <div class="hero"><div class="stripes"></div><div class="hello">${greeting()}, ${esc(first)}</div><div class="date">${esc(dateStr)}</div><button type="button" class="ask" data-menu>${ICON.search}<span>What do you want to do?</span></button></div>
+      <main><div id="now"></div>${chatCard()}${moduleGroups()}${install}<div id="dash"></div><div id="home-more"></div></main>${tabs("home")}`);
     $("[data-profile]").onclick = profileSheet;
     const ib = $("[data-install]");
     if (ib) ib.onclick = async () => { S.deferredInstall.prompt(); S.deferredInstall = null; ib.closest(".card").remove(); };
 
+    needsYou(); setTimeout(tour, 700);
+    call("today").then((t) => { S.today = t; needsYou(); drawChatCard(); }).catch(() => {});
     if (can("dashboard")) loadDashboard();
     else if (can("expenses")) loadHomeExpenses();
   }
+
+  // The things waiting for this person, on top of Home, each one tap away.
+  function needsYou() {
+    const box = $("#now"); if (!box) return;
+    const ask = (S.approvals || []).filter((r) => !r.mine).length, fix = (S.approvals || []).filter((r) => r.mine).length, h = S.today || {};
+    const rows = [
+      ask && ["#/approvals", ICON.check, ask === 1 ? "1 thing needs your approval" : `${ask} things need your approval`],
+      fix && ["#/approvals", ICON.doc, fix === 1 ? "1 of yours to finish and send" : `${fix} of yours to finish and send`],
+      h.visit && ["#/crm/out", IC2.pin, `You're still checked in at ${h.visit}`],
+      can("hr") && h.checked_in === false && new Date().getHours() < 12 && ["#/hr", ICON.clock, "You haven't checked in today"],
+    ].filter(Boolean);
+    box.innerHTML = rows.map(([href, ic, t]) => `<a class="nowrow" href="${href}"><span>${ic}</span><b>${esc(t)}</b><em>›</em></a>`).join("");
+  }
+
+  // Four short pointers the first time someone opens the app. "Show me around" in the profile repeats it.
+  function tour(again) {
+    let seen = "1"; try { seen = localStorage.getItem("aqiq_tour"); } catch (e) { /* no storage: skip */ }
+    if ((seen && again !== true) || $(".tour") || S.ov.length || keyNow() !== "home" || !$(".hero")) return;
+    try { localStorage.setItem("aqiq_tour", "1"); } catch (e) { /* ignore */ }
+    const steps = [[".jewel", "The jewel is your Menu", "Tap it on any screen to find anything you want to do."], [".group", "Everything is in groups", "Selling, customers, money and your own work. You see only what you may use."], [".bell", "The bell tells you what's new", "When something needs you, a number shows here."], [".home-top .avatar", "This is you", "Make the text bigger, see this guide again, or sign out."]].filter(([q]) => $(q));
+    const t = document.createElement("div"); t.className = "tour"; t.innerHTML = `<div class="hole"></div><div class="tip"><small></small><b></b><p></p><div><button type="button" class="skip">Skip</button><button type="button" class="btn sm next">Next</button></div></div>`;
+    document.body.appendChild(t);
+    let i = -1, shut = false;
+    const end = () => { if (shut) return; shut = true; done(); t.remove(); window.scrollTo(0, 0); };
+    const done = overlay(end);
+    const next = () => {
+      i += 1; if (i >= steps.length) return end();
+      const el = $(steps[i][0]); if (!el) return next();
+      if (steps[i][0] === ".group") el.scrollIntoView({ block: "center" }); else window.scrollTo(0, 0);
+      const b = el.getBoundingClientRect(), pad = 6, H = window.innerHeight, tip = $(".tip", t);
+      $(".hole", t).style.cssText = `left:${b.left - pad}px;top:${b.top - pad}px;width:${b.width + pad * 2}px;height:${b.height + pad * 2}px`;
+      $("small", tip).textContent = `${i + 1} of ${steps.length}`; $("b", tip).textContent = steps[i][1]; $("p", tip).textContent = steps[i][2]; $(".next", tip).textContent = i === steps.length - 1 ? "Start" : "Next";
+      if (b.top > H / 2) { tip.style.top = "auto"; tip.style.bottom = H - b.top + 22 + "px"; } else { tip.style.bottom = "auto"; tip.style.top = Math.min(b.bottom + 22, H - 210) + "px"; }
+    };
+    $(".next", t).onclick = next; $(".skip", t).onclick = end; next();
+  }
+
+  // Bigger text and buttons, remembered on this phone.
+  const SIZES = [["1", "Normal"], ["1.14", "Large"], ["1.25", "Largest"]];
+  const sizeNow = () => { try { return localStorage.getItem("aqiq_size") || "1"; } catch (e) { return "1"; } };
+  function applySize() {
+    const m = $("meta[name=viewport]"), k = Number(sizeNow()) || 1, w = Math.min(screen.width, screen.height);
+    if (m) m.setAttribute("content", `width=${k > 1 && w < 600 ? Math.max(312, Math.round(w / k)) : "device-width"}, ${k > 1 && w < 600 ? "" : "initial-scale=1, "}viewport-fit=cover`);
+  }
+  applySize();
+
+  // Photos open inside the app instead of a new page with no way back.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest(".files a"); const im = a && $("img", a); if (!im) return;
+    e.preventDefault();
+    const v = document.createElement("div"); v.className = "viewer"; v.innerHTML = `<button type="button" class="back" aria-label="Back">${ARROW}</button><img src="${esc(a.getAttribute("href"))}" alt="">`;
+    document.body.appendChild(v); let shut = false;
+    const end = () => { if (shut) return; shut = true; done(); v.remove(); }; const done = overlay(end); v.onclick = end;
+  });
 
   async function loadDashboard() {
     const box = $("#dash");
@@ -398,10 +585,10 @@
   // ------------------------------------------------------------------ EXPENSES
   function expenseList(rows) {
     if (!rows || !rows.length) return `<div class="empty"><b>No expenses yet</b>Tap “New expense” and snap the receipt.</div>`;
-    return `<ul class="list">${rows.map((r) => `<li><a class="row" href="${docUrl("Purchase Invoice", r.name)}"><div class="main"><div class="t">${esc(r.supplier_name)}</div><div class="m">${esc(r.name)} · ${esc(fmtDate(r.posting_date))}</div></div><div class="r">${money(r.grand_total, r.currency)}<div class="m">${chipFor(r.docstatus == 2 ? "Cancelled" : r.workflow_state || r.status)}</div></div></a></li>`).join("")}</ul>`;
+    return `<ul class="list">${rows.map((r) => `<li><a class="row" href="#/approval/Purchase%20Invoice/${encodeURIComponent(r.name)}"><div class="main"><div class="t">${esc(r.supplier_name)}</div><div class="m">${esc(r.name)} · ${esc(fmtDate(r.posting_date))}</div></div><div class="r">${money(r.grand_total, r.currency)}<div class="m">${chipFor(r.docstatus == 2 ? "Cancelled" : r.workflow_state || r.status)}</div></div></a></li>`).join("")}</ul>`;
   }
   async function viewExpenses() {
-    page("expenses", header("Expenses", "Purchase invoices you raised"), `<a class="btn" href="#/expenses/new" style="margin-bottom:14px">${ICON.camera} New expense</a><div id="exp">${skel(4)}</div>`);
+    page("expenses", header("Expenses", "What you spent for the company"), `<a class="btn" href="#/expenses/new" style="margin-bottom:14px">${ICON.camera} New expense</a><div id="exp">${skel(4)}</div>`);
     try {
       const rows = await call("my_expenses");
       $("#exp").innerHTML = `<div class="card">${expenseList(rows)}</div>`;
@@ -444,7 +631,7 @@
   }
 
   async function viewNewExpense() {
-    page("expenses", header("New expense", "Saved as a draft for approval", "expenses"), skel(5));
+    page("expenses", header("New expense", "Sent for approval", "expenses"), skel(5));
     let opt;
     try { opt = S.cache.expOpt || (S.cache.expOpt = await call("expense_options")); }
     catch (e) { $("main").innerHTML = `<div class="card empty"><b>Couldn't load</b>${esc(e.message)}</div>`; return; }
@@ -454,9 +641,8 @@
       <div class="card">
         <div class="field amount"><label>Amount (${esc(opt.currency)})</label><input name="amount" inputmode="decimal" placeholder="0" required></div>
         <label class="toggle"><span>Price includes VAT<small>Turn off if VAT is added on top</small></span><input type="checkbox" name="vat_inclusive" checked></label>
-        <div class="field"><label>Supplier</label><input name="supplier" list="sup" placeholder="Start typing…" required>
-          <datalist id="sup">${opt.suppliers.map((s) => `<option value="${esc(s.name)}">${s.supplier_name !== s.name ? esc(s.supplier_name) : ""}</option>`).join("")}</datalist>
-          <div class="hint">Use “General Supplier” for small cash/M-PESA spends.</div></div>
+        <input type="hidden" name="supplier"><button type="button" class="pickbtn" id="su"><small>Supplier</small><b>Choose a supplier</b></button>
+        <div class="field"><div class="hint">Use “General Supplier” for small cash/M-PESA spends.</div></div>
         <div class="field"><label>What was it for?</label><select name="item_code" required><option value="">Choose…</option>${opt.items.map((i) => `<option value="${esc(i.name)}">${esc(i.item_name || i.name)}</option>`).join("")}</select></div>
         <div class="field"><label>Description</label><textarea name="description" placeholder="e.g. Tea for directors' meeting"></textarea></div>
       </div>
@@ -468,12 +654,15 @@
       <button class="btn" type="submit">Save expense</button>
       <p class="note">It's saved as a draft. Managers then approve it in the Approvals tab.</p></form>`;
     wirePhoto($("#f"), holder);
+    $("#su").onclick = () => pickSheet("Supplier", opt.suppliers.map((x) => ({ id: x.name, title: x.supplier_name || x.name, sub: x.supplier_name && x.supplier_name !== x.name ? x.name : "" })), (r) => {
+      $("[name=supplier]").value = r.id; $("#su b").textContent = r.title; $("#su").classList.add("set");
+    });
     $("#f").onsubmit = async (e) => {
       e.preventDefault();
       const d = formData(e.target);
       d.amount = String(d.amount).replace(/[, ]/g, "");
       if (!(Number(d.amount) > 0)) { toast("Enter the amount", "err"); return; }
-      if (!opt.suppliers.some((s) => s.name === d.supplier)) { toast("Pick a supplier from the list", "err"); return; }
+      if (!opt.suppliers.some((s) => s.name === d.supplier)) { toast("Choose a supplier", "err"); return; }
       if (holder.file) { d.file_name = holder.file.name; d.file_data = holder.file.data; }
       const btn = $("button[type=submit]", e.target);
       try {
@@ -481,7 +670,7 @@
         S.approvals = null;
         sheet(`${TICK}<h3 class="center">Expense saved</h3><p><b>${esc(r.name)}</b> · ${money(r.grand_total, r.currency)}<br>Status: ${esc(r.state)}. ${can("approve") ? "You can approve it now." : "Your manager will be notified."}</p>
           <div class="btns">${can("approve") ? `<a class="btn green" href="#/approvals" data-close>Go to approvals</a>` : ""}<a class="btn line" href="#/expenses/new" data-again>Add another</a><a class="btn ghost" href="#/expenses" data-close>Done</a></div>`,
-          (el, close) => { $$("[data-close],[data-again]", el).forEach((a) => a.addEventListener("click", () => { close(); if (a.hasAttribute("data-again")) setTimeout(viewNewExpense, 0); })); });
+          (el, close) => { $$("[data-close],[data-again]", el).forEach((a) => a.addEventListener("click", () => { close(); })); });
       } catch (err) { toast(err.message, "err"); }
     };
   }
@@ -491,20 +680,21 @@
     if (!S.approvals || force) S.approvals = await call("approvals");
     return S.approvals;
   }
+  const apHref = (r) => `#/approval/${encodeURIComponent(r.doctype)}/${encodeURIComponent(r.name)}`;
   async function viewApprovals() {
-    page("approvals", header("Approvals", "Documents waiting for your action"), skel(4));
+    page("approvals", header("Approvals", "Say yes or no"), skel(4));
     try {
-      const rows = await loadApprovals(true);
-      page("approvals", header("Approvals", rows.length ? `${rows.length} waiting for your action` : "Nothing waiting"),
-        rows.length ? `<div class="card"><ul class="list">${rows.map((r, i) => `<li><a class="row" href="#/approvals/${i}"><div class="main"><div class="t">${esc(r.title)}</div><div class="m">${esc(r.doctype)} · ${esc(r.name)} · ${esc(r.owner)}</div></div><div class="r">${money(r.amount, r.currency)}<div class="m">${chipFor(r.state)}</div></div></a></li>`).join("")}</ul></div>`
-          : `<div class="card empty"><b>All caught up 🎉</b>There's nothing waiting for you.</div>`);
+      const all = await loadApprovals(true), rows = all.filter((r) => !r.mine), mine = all.filter((r) => r.mine);
+      const list = (a) => `<div class="card"><ul class="list">${a.map((r) => `<li><a class="row" href="${apHref(r)}"><div class="main"><div class="t">${esc(r.title)}</div><div class="m">${esc(r.doctype)} · ${esc(r.name)} · ${esc(r.owner)}</div></div><div class="r">${money(r.amount, r.currency)}<div class="m">${chipFor(r.state)}</div></div></a></li>`).join("")}</ul></div>`;
+      page("approvals", header("Approvals", rows.length ? `${rows.length} waiting for your approval` : "Nothing waiting for your approval"),
+        (rows.length ? list(rows) : mine.length ? "" : `<div class="card empty"><b>All caught up 🎉</b>There's nothing waiting for you.</div>`)
+        + (mine.length ? `<div class="sec">Yours to finish and send</div>${list(mine)}` : ""));
     } catch (e) { $("main").innerHTML = `<div class="card empty"><b>Couldn't load</b>${esc(e.message)}</div>`; }
   }
-  async function viewApproval(idx) {
-    let rows;
-    try { rows = await loadApprovals(); } catch (e) { toast(e.message, "err"); return; }
-    const r = rows[Number(idx)];
-    if (!r) { location.hash = "#/approvals"; return; }
+  async function viewApproval(doctype, name) {
+    page("approvals", header(name, doctype, "approvals"), skel(3));
+    let r;
+    try { r = await call("approval", { doctype, name }); } catch (e) { return failCard(e); }
     const actClass = (a) => /approve/i.test(a) ? "green" : /reject|cancel/i.test(a) ? "red" : /review|return|back/i.test(a) ? "amber" : "";
     const files = r.files.length ? `<div class="card"><h2>Attachments</h2><div class="files">${r.files.map((f) => /\.(jpe?g|png|webp|gif)$/i.test(f.file_url) ? `<a href="${esc(f.file_url)}" target="_blank"><img src="${esc(f.file_url)}" alt=""></a>` : `<a href="${esc(f.file_url)}" target="_blank">${esc(f.file_name)}</a>`).join("")}</div></div>` : "";
     page("approvals", header(r.name, r.doctype, "approvals"), `<div class="card detail">
@@ -514,7 +704,7 @@
       ${r.items.length ? `<div class="card"><h2>Items</h2><ul class="list">${r.items.map((it) => `<li><div class="main"><div class="t">${esc(it.item)}</div>${it.description && it.description !== it.item ? `<div class="m">${esc(it.description)}</div>` : ""}</div><div class="r">${money(it.amount)}</div></li>`).join("")}</ul></div>` : ""}
       ${files}
       <div class="btns ${r.actions.length === 3 ? "three" : r.actions.length === 2 ? "two" : ""}">${r.actions.map((a) => `<button class="btn ${actClass(a)}" data-act="${esc(a)}">${esc(a)}</button>`).join("")}</div>
-      <a class="btn line" style="margin-top:10px" href="${docUrl(r.doctype, r.name)}">Open in ERPNext</a>`);
+      ${r.actions.length ? "" : `<p class="note" style="text-align:center">Nothing more for you to do here.</p>`}${shareBtn(r.doctype, r.name)}<a class="btn line" style="margin-top:10px" href="${docUrl(r.doctype, r.name)}" data-desk>Open the full ERPNext page</a>`);
     $$("[data-act]").forEach((b) => b.onclick = async () => {
       const a = b.dataset.act;
       const ok = await confirmSheet(a + "?", `${a} ${r.doctype} ${r.name} (${money(r.amount, r.currency)}) from ${r.title}.${/approve/i.test(a) ? " This posts it to the books." : ""}`, a, actClass(a));
@@ -523,7 +713,7 @@
         const res = await busy(b, () => call("apply_action", { doctype: r.doctype, name: r.name, action: a }, true));
         if (res.delivery_note || res.delivery_error) approvedToast(res); else toast(`${r.name}: ${res.state}`, "ok");
         S.approvals = null;
-        location.hash = "#/approvals";
+        here.hash = "#/approvals";
       } catch (e) { toast(e.message, "err"); }
     });
   }
@@ -564,13 +754,14 @@
         btn.disabled = true;
         const pos = await getPosition();
         const r = await call("checkin", { log_type: next, latitude: pos ? pos.latitude : "", longitude: pos ? pos.longitude : "" }, true);
+        S.today = null;
         toast(`Checked ${r.log_type === "IN" ? "in" : "out"} at ${fmtTime(r.time)}`, "ok");
         viewHR();
       } catch (err) { btn.disabled = false; toast(err.message, "err"); }
     };
   }
   async function viewLeave() {
-    page("hr", header("Apply for leave", "Goes to your leave approver", "hr"), skel(3));
+    page("hr", header("Apply for leave", "Sent to your manager", "hr"), skel(3));
     let d = S.cache.hr;
     try { if (!d) d = S.cache.hr = await call("hr_home"); } catch (e) { $("main").innerHTML = `<div class="card empty"><b>Couldn't load</b>${esc(e.message)}</div>`; return; }
     const bal = Object.fromEntries(d.balances.map((b) => [b.leave_type, b.remaining]));
@@ -588,7 +779,7 @@
         const r = await busy($("button[type=submit]", e.target), () => call("apply_leave", { data: v }, true));
         S.cache.hr = null;
         toast(`Leave request ${r.name} sent`, "ok");
-        location.hash = "#/hr";
+        here.hash = "#/hr";
       } catch (err) { toast(err.message, "err"); }
     };
   }
@@ -607,7 +798,7 @@
         const r = await busy($("button[type=submit]", e.target), () => call("request_advance", v, true));
         S.cache.hr = null;
         toast(`Advance request ${r.name} sent`, "ok");
-        location.hash = "#/hr";
+        here.hash = "#/hr";
       } catch (err) { toast(err.message, "err"); }
     };
   }
@@ -623,8 +814,8 @@
       const rows = d.customers.filter((c) => !ql || (c.customer_name || c.name).toLowerCase().includes(ql)).sort((a, b) => b.outstanding - a.outstanding || String(a.customer_name).localeCompare(b.customer_name));
       $("#cl").innerHTML = rows.length ? `<ul class="list">${rows.slice(0, 80).map((c) => `<li><a class="row" href="#/sales/c/${encodeURIComponent(c.name)}"><span class="avatar" style="background:var(--blue-l);color:var(--blue);width:36px;height:36px;font-size:13px">${esc(initials(c.customer_name))}</span><div class="main"><div class="t">${esc(c.customer_name)}</div><div class="m">${esc(c.default_currency || "")}</div></div><div class="r">${c.outstanding ? `<span class="neg">${money(c.outstanding, "", { dp: 0 })}</span><div class="m">owed</div>` : '<span style="color:var(--muted)">›</span>'}</div></a></li>`).join("")}</ul>` : `<div class="empty">No customer matches “${esc(q)}”</div>`;
     };
-    $("main").innerHTML = `<div class="quick" style="margin-bottom:12px">${[[can("pos"), "#/pos", "Point of sale", IC2.till], [can("invoice"), "#/sell/invoice", "Invoice", ICON.receipt], [can("delivery"), "#/sell/delivery", "Delivery note", IC2.truck], [1, "#/sell/Quotation", "Quotation", ICON.doc], [1, "#/sell/Sales%20Order", "Sales order", ICON.cart], [1, "#/sales/pay", "Receipt", ICON.cash]].filter((x) => x[0]).map(([, h, l, ic]) => `<a href="${h}"><span class="ic">${ic}</span>${l}</a>`).join("")}</div>
-      ${owed ? `<div class="kpis" style="margin-bottom:12px"><a class="kpi big" href="#/dues"><div class="l">Owed by customers</div><div class="v">${money(owed, S.boot.currency, { dp: 0 })}</div><div class="s">${d.customers.filter((c) => c.outstanding > 0).length} customers with unpaid invoices · see ageing ›</div></a></div>` : ""}
+    $("main").innerHTML = `<div class="quick" style="margin-bottom:12px">${[[can("pos"), "#/pos", "Point of sale", IC2.till], [can("invoice"), "#/sell/invoice", "Invoice", ICON.receipt], [can("delivery"), "#/sell/delivery", "Delivery note", IC2.truck], [can("quote"), "#/sell/Quotation", "Quotation", ICON.doc], [can("order"), "#/sell/Sales%20Order", "Sales order", ICON.cart], [can("receipt"), "#/sales/pay", "Receipt", ICON.cash]].filter((x) => x[0]).map(([, h, l, ic]) => `<a href="${h}"><span class="ic">${ic}</span>${l}</a>`).join("")}</div>
+      ${owed && can("dues") ? `<div class="kpis" style="margin-bottom:12px"><a class="kpi big" href="#/dues"><div class="l">Owed by customers</div><div class="v">${money(owed, S.boot.currency, { dp: 0 })}</div><div class="s">${d.customers.filter((c) => c.outstanding > 0).length} customers with unpaid invoices · see ageing ›</div></a></div>` : ""}
       <div class="search">${ICON.search}<input id="q" type="search" placeholder="Search ${d.customers.length} customers"></div>
       <div class="card" id="cl"></div>
       ${d.recent.length ? `<div class="sec">Recent quotations &amp; orders</div><div class="card"><ul class="list">${d.recent.map((r) => `<li><a class="row" href="#/sales/doc/${encodeURIComponent(r.doctype)}/${encodeURIComponent(r.name)}"><div class="main"><div class="t">${esc(r.party)}</div><div class="m">${esc(r.doctype)} · ${esc(r.name)} · ${esc(fmtDate(r.transaction_date))}</div></div><div class="r">${money(r.grand_total, r.currency, { dp: 0 })}<div class="m">${chipFor(r.docstatus == 0 ? "Draft" : r.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}`;
@@ -637,16 +828,184 @@
     try { c = await call("customer_detail", { customer: name }); } catch (e) { $("main").innerHTML = `<div class="card empty"><b>Couldn't load</b>${esc(e.message)}</div>`; return; }
     const enc = encodeURIComponent(c.name);
     $("main").innerHTML = `<div class="kpis" style="margin-bottom:12px"><div class="kpi big"><div class="l">Owed by ${esc(c.customer_name)}</div><div class="v">${money(c.outstanding, c.currency, { dp: 0 })}</div><div class="s">${c.unallocated ? money(c.unallocated, c.currency, { dp: 0 }) + " received in advance (not yet matched)" : c.tax_id ? "KRA PIN " + esc(c.tax_id) : "No KRA PIN on file"}</div></div></div>
-      <div class="btns three" style="margin-bottom:12px"><a class="btn sm" href="#/sell/${can("invoice") ? "invoice" : "Quotation"}/${enc}">${can("invoice") ? "Invoice" : "Quote"}</a><a class="btn sm" href="#/sell/Sales%20Order/${enc}">Order</a><a class="btn sm green" href="#/sales/pay/${enc}">Receipt</a></div><div class="btns two" style="margin-bottom:12px"><a class="btn sm line" href="#/dues/${enc}">Dues &amp; ageing</a>${can("crm") ? `<a class="btn sm line" href="#/crm/p/Customer/${enc}">Visits &amp; deals</a>` : `<a class="btn sm line" href="#/sell/Quotation/${enc}">Quote</a>`}</div>
+      <div class="btns three" style="margin-bottom:12px">${can("invoice") || can("quote") ? `<a class="btn sm" href="#/sell/${can("invoice") ? "invoice" : "Quotation"}/${enc}">${can("invoice") ? "Invoice" : "Quote"}</a>` : ""}${can("order") ? `<a class="btn sm" href="#/sell/Sales%20Order/${enc}">Order</a>` : ""}${can("receipt") ? `<a class="btn sm green" href="#/sales/pay/${enc}">Receipt</a>` : ""}</div><div class="btns two" style="margin-bottom:12px"><a class="btn sm line" href="#/dues/${enc}">What they owe</a>${can("crm") ? `<a class="btn sm line" href="#/crm/p/Customer/${enc}">Visits &amp; deals</a>` : `<a class="btn sm line" href="#/sell/Quotation/${enc}">Quote</a>`}</div>
+      ${shareBtn("Customer", c.name)}
       <div class="card"><h2>Invoices</h2>${c.invoices.length ? `<ul class="list">${c.invoices.map((i) => `<li><a class="row" href="#/sales/doc/Sales%20Invoice/${encodeURIComponent(i.name)}"><div class="main"><div class="t">${esc(i.name)}</div><div class="m">${esc(fmtDate(i.posting_date))} · due ${esc(fmtDate(i.due_date))}</div></div><div class="r">${money(i.grand_total, i.currency, { dp: 0 })}<div class="m">${i.outstanding_amount > 0 ? `<span class="chip ${i.due_date < today() ? "red" : "amber"}">${money(i.outstanding_amount, "", { dp: 0 })} due</span>` : chipFor("Paid")}</div></div></a></li>`).join("")}</ul>` : `<div class="empty">No invoices yet</div>`}</div>
       ${c.orders.length ? `<div class="card"><h2>Sales orders</h2><ul class="list">${c.orders.map((o) => `<li><a class="row" href="#/sales/doc/Sales%20Order/${encodeURIComponent(o.name)}"><div class="main"><div class="t">${esc(o.name)}</div><div class="m">${esc(fmtDate(o.transaction_date))} · ${Math.round(o.per_billed || 0)}% invoiced</div></div><div class="r">${money(o.grand_total, o.currency, { dp: 0 })}<div class="m">${chipFor(o.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}
-      <div class="card"><h2>Payments received</h2>${c.payments.length ? `<ul class="list">${c.payments.map((p) => `<li><a class="row" href="${docUrl("Payment Entry", p.name)}"><div class="main"><div class="t">${esc(p.name)}</div><div class="m">${esc(fmtDate(p.posting_date))}${p.reference_no ? " · " + esc(p.reference_no) : ""}</div></div><div class="r">${money(p.paid_amount, p.currency, { dp: 0 })}<div class="m">${chipFor(p.docstatus == 0 ? "Draft" : p.docstatus == 2 ? "Cancelled" : "Submitted")}</div></div></a></li>`).join("")}</ul>` : `<div class="empty">No payments yet</div>`}</div>`;
+      <div class="card"><h2>Payments received</h2>${c.payments.length ? `<ul class="list">${c.payments.map((p) => `<li><a class="row" href="#/approval/Payment%20Entry/${encodeURIComponent(p.name)}"><div class="main"><div class="t">${esc(p.name)}</div><div class="m">${esc(fmtDate(p.posting_date))}${p.reference_no ? " · " + esc(p.reference_no) : ""}</div></div><div class="r">${money(p.paid_amount, p.currency, { dp: 0 })}<div class="m">${chipFor(p.docstatus == 0 ? "Draft" : p.docstatus == 2 ? "Cancelled" : "Submitted")}</div></div></a></li>`).join("")}</ul>` : `<div class="empty">No payments yet</div>`}</div>`;
   }
+  // ------------------------------------------------------------------ team chat (Raven keeps the messages)
+  const SEND = I('<path d="M5 12h14M13 6l6 6-6 6"/>'), CLIP = I('<path d="M20 11.500 12.200 19.300a4.800 4.800 0 0 1-6.800-6.800l8.300-8.300a3.200 3.200 0 0 1 4.500 4.500l-8.200 8.200a1.600 1.600 0 0 1-2.300-2.300l7.300-7.300"/>');
+  const HUES = ["#8f1a22", "#0f5f8f", "#1c7a4d", "#8a5a12", "#6a3d9a", "#b1481e", "#2b6d78"];
+  const hue = (t) => HUES[[...String(t || "")].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length];
+  const face = (t) => t.group ? `<span class="face grp">${BZ("baraza-small")}</span>` : t.image ? `<span class="face"><img src="${esc(t.image)}" alt=""></span>` : `<span class="face" style="background:${hue(t.title)}">${esc(initials(t.title))}</span>`;
+  const dayName = (d) => { const y = new Date(); y.setDate(y.getDate() - 1); const p = (n) => String(n).padStart(2, "0"); return d === today() ? "Today" : d === `${y.getFullYear()}-${p(y.getMonth() + 1)}-${p(y.getDate())}` ? "Yesterday" : fmtDate(d); };
+  const chatWhen = (w) => !w ? "" : w.slice(0, 10) === today() ? w.slice(11, 16) : dayName(w.slice(0, 10));
+  const talkRow = (t) => `<button type="button" class="talkrow ${t.unread ? "new" : ""}" ${t.id ? `data-talk="${esc(t.id)}"` : `data-person="${esc(t.user)}"`}>${face(t)}<span class="tx"><b>${esc(t.title)}</b><small>${esc(t.id ? t.last || "No messages yet" : t.job || "Tap to write")}</small></span><span class="rt">${t.id ? `<small>${esc(chatWhen(t.when))}</small>` : ""}${t.unread ? `<i class="badge">${t.unread > 99 ? "99+" : t.unread}</i>` : ""}</span></button>`;
+  function talkList(d, q) {
+    const f = (a) => q ? a.filter((t) => (t.title || "").toLowerCase().includes(q)) : a, t = f(d.talks), p = f(d.people);
+    return (t.length ? `<div class="card talks">${t.map(talkRow).join("")}</div>` : "") + (p.length ? `<div class="sec">Write to a colleague</div><div class="card talks">${p.map(talkRow).join("")}</div>` : "")
+      + (t.length || p.length ? "" : `<div class="card empty"><b>${q ? "No one by that name" : "No one here yet"}</b>${q ? "Check the spelling." : "Colleagues appear here once they can use team chat."}</div>`);
+  }
+  async function openTalk(b) {
+    if (b.dataset.talk) return b.dataset.talk;
+    b.disabled = true;
+    try { return (await call("chat.start", { user: b.dataset.person }, true)).id; } finally { b.disabled = false; }
+  }
+  function welcomeChat() {
+    let seen = "1"; try { seen = localStorage.getItem("aqiq_baraza"); localStorage.setItem("aqiq_baraza", "1"); } catch (e) { /* no storage: skip */ }
+    if (seen) return;
+    sheet(`<div class="bzhello">${BZ("baraza-mark-animated", "bzhero")}<h3>Karibu ${esc(chatName())}</h3><p>The place where our team sits together and talks.</p>
+      <ul><li><b>Write to anyone</b>One colleague, your department or everyone.</li><li><b>Send what you see</b>Photos, files, or an invoice to talk about.</li><li><b>Only for those in the chat</b>Nobody else can read it in the app.</li></ul><button type="button" class="btn" data-go>Start talking</button></div>`, (el, close) => { $("[data-go]", el).onclick = close; });
+  }
+  const brandHead = () => header(chatName(), "Where the team talks").replace('<div style="flex:1;min-width:0"><h1>', `${BZ("baraza-small", "bzhead")}<div style="flex:1;min-width:0"><h1 class="pulse-word">`);
+  async function viewChats(quiet) {
+    if (!quiet) { page("chat", brandHead(), skel(5)); setTimeout(() => { if (keyNow() === "chat" && !S.ov.length) welcomeChat(); }, 500); }
+    let d; try { d = await call("chat.inbox"); } catch (e) { return quiet ? null : failCard(e); }
+    if (keyNow() !== "chat") return;
+    setChatUnread(d.unread);
+    const was = $("#tq") ? $("#tq").value : "";
+    if (!$("#tl")) $("main").innerHTML = `${d.talks.length + d.people.length > 7 ? `<div class="search">${ICON.search}<input type="search" id="tq" placeholder="Find a person or group" autocomplete="off"></div>` : ""}<div id="tl"></div>`;
+    const draw = () => {
+      $("#tl").innerHTML = talkList(d, $("#tq") ? $("#tq").value.trim().toLowerCase() : "");
+      $$("#tl .talkrow").forEach((b) => b.onclick = async () => { try { nav("#/chat/" + encodeURIComponent(await openTalk(b))); } catch (e) { toast(e.message, "err"); } });
+    };
+    if ($("#tq")) { $("#tq").value = was; $("#tq").oninput = draw; }
+    draw();
+  }
+
+  const linkify = (t) => esc(t).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g, "<br>");
+  function docLink(d) {
+    const n = encodeURIComponent(d.name);
+    if (d.doctype === "Customer") return can("sales") ? `#/sales/c/${n}` : "";
+    return d.doctype === "Lead" ? "" : `#/approval/${encodeURIComponent(d.doctype)}/${n}`;
+  }
+  function bubble(m, prev, group) {
+    if (m.type === "System") return `<div class="sysline">${esc(m.text)}</div>`;
+    const first = !prev || prev.type === "System" || prev.who !== m.who || prev.mine !== m.mine;
+    let body = "";
+    if (m.quote) body += `<div class="quote"><b>${esc(m.quote.who)}</b>${esc(m.quote.text)}</div>`;
+    if (m.type === "Image" && m.file) body += `<div class="files"><a href="${esc(m.file)}"><img src="${esc(m.file)}" alt="Photo" loading="lazy"></a></div>`;
+    else if (m.type === "Voice" && m.file) body += `<audio controls preload="none" src="${esc(m.file)}"></audio>`;
+    else if (m.file) body += `<a class="fileb" href="${esc(m.file)}" target="_blank" download>${ICON.doc}<span>${esc(m.file_name)}</span></a>`;
+    if (m.doc) { const h = docLink(m.doc), inner = `${ICON.receipt}<span><small>${esc(m.doc.doctype)}</small><b>${esc(m.doc.name)}</b></span>${h ? "<em>›</em>" : ""}`; body += h ? `<a class="docb" href="${h}">${inner}</a>` : `<span class="docb">${inner}</span>`; }
+    if (m.text) body += `<div class="tt">${linkify(m.text)}</div>`;
+    if (!body) body = `<div class="tt faint">${m.type === "Poll" ? "Poll" : m.type === "Location" ? "Location" : "Message"}: open it on a computer</div>`;
+    return `<div class="msg ${m.mine ? "mine" : ""} ${first ? "first" : ""} ${m.state || ""}" data-m="${esc(m.id)}"><div class="bub">${group && !m.mine && first ? `<b class="who" style="color:${hue(m.who)}">${esc(m.who)}</b>` : ""}${body}<time>${m.state === "bad" ? "Not sent. Tap to try again" : m.state === "wait" ? "Sending…" : (m.edited ? "edited · " : "") + esc(m.at.slice(11, 16))}</time></div></div>`;
+  }
+  async function viewTalk(id) {
+    S.outbox = S.outbox || {}; S.drafts = S.drafts || {};
+    const out = S.outbox[id] || (S.outbox[id] = []), view = S.view;
+    page("chat", header(" ", "", "chat"), `<div id="log" class="log" aria-live="polite">${skel(3)}</div><button type="button" id="down" class="down" hidden>New messages ↓</button>
+      <form class="say" id="say" autocomplete="off"><div id="re" class="re" hidden></div><div class="sayrow"><label class="ai-btn" aria-label="Send a photo or file">${CLIP}<input type="file" hidden id="fl" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.zip"></label><textarea id="tx" rows="1" placeholder="Write a message" maxlength="5000"></textarea><button type="submit" class="ai-send" aria-label="Send">${SEND}</button></div></form>`);
+    const log = $("#log"), tx = $("#tx"); let older = [], d = null, sig = "", reply = null, busyLoad = false;
+    const here2 = () => S.view === view && $("#log") === log;
+    const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+    const grow = () => { tx.style.height = "auto"; tx.style.height = Math.min(tx.scrollHeight, 130) + "px"; };
+    tx.value = S.drafts[id] || ""; grow();
+    const draw = (toEnd) => {
+      const rows = older.concat(d.rows), all = rows.concat(out), stay = !toEnd && !atEnd(), was = log.scrollTop;
+      let day = "", html = d.more ? `<button type="button" class="linkbtn more" id="old">Show earlier messages</button>` : "";
+      all.forEach((m, i) => { const k = m.at.slice(0, 10); let p = all[i - 1]; if (k !== day) { html += `<div class="day">${esc(dayName(k))}</div>`; day = k; p = null; } html += bubble(m, p, d.group); });
+      log.innerHTML = all.length ? html : `<div class="empty hello">${BZ("baraza-mark-animated", "bzhero")}<b>Say hello</b>${d.group ? "Everyone in this group will see it." : `Only you and ${esc(d.title)} can see this conversation.`}</div>`;
+      if (stay) log.scrollTop = was; else { log.scrollTop = log.scrollHeight; $("#down").hidden = true; $$("img", log).forEach((im) => { if (!im.complete) im.addEventListener("load", () => { if (here2() && atEnd2()) log.scrollTop = log.scrollHeight; }, { once: true }); }); }
+      const o = $("#old"); if (o) o.onclick = async () => {
+        o.disabled = true; const h = log.scrollHeight;
+        try { const r = await call("chat.messages", { channel: id, before: (older[0] || d.rows[0]).id }); older = r.rows.concat(older); d.more = r.more; draw(); log.scrollTop = log.scrollHeight - h; } catch (e) { toast(e.message, "err"); o.disabled = false; }
+      };
+    };
+    const atEnd2 = () => log.scrollHeight - log.scrollTop - log.clientHeight < 520;
+    const load = async (toEnd) => {
+      if (busyLoad || !here2()) return; busyLoad = true;
+      try {
+        const n = await call("chat.messages", { channel: id, seen: document.hidden || $(".lock") ? 0 : 1 }), s2 = JSON.stringify(n.rows) + out.length;
+        if (!here2()) return;
+        if (d) n.more = older.length ? d.more : n.more;
+        // the window of latest messages moves on: keep what slid out of it
+        if (d && n.rows.length) { const from = n.rows[0].at, gone = d.rows.filter((m) => m.at < from); if (gone.length && older.length) older = older.concat(gone); }
+        const last = d && d.rows.length ? d.rows[d.rows.length - 1].id : "", fresh = n.rows.length && n.rows[n.rows.length - 1].id !== last && !n.rows[n.rows.length - 1].mine, end = atEnd();
+        const start = !d; d = n;
+        if (start) {
+          $(".top h1").textContent = d.title;
+          const sub = $(".top .sub"), t = d.group ? `${d.members} people · see who` : "Private: only the two of you";
+          if (sub) sub.textContent = t; else $(".top h1").insertAdjacentHTML("afterend", `<div class="sub">${esc(t)}</div>`);
+          if (d.group) { const w = $(".top h1").parentElement; w.style.cursor = "pointer"; w.onclick = whoSheet; }
+          if (d.archived) { $("#say").innerHTML = `<p class="note" style="text-align:center;margin:6px 0">This conversation is closed.</p>`; }
+        }
+        if (s2 !== sig) { sig = s2; draw(start || toEnd); if (fresh && !start && !end) $("#down").hidden = false; }
+        if (start) pollAlerts(true);
+      } catch (e) { if (!d && here2()) log.innerHTML = `<div class="card empty"><b>Couldn't open this chat</b>${esc(e.message)}</div>`; }
+      finally { busyLoad = false; }
+    };
+    S.chatNow = () => load();
+    const tick = () => { if (!here2()) return; const go = () => { if (here2()) setTimeout(tick, 4000); }; if (document.hidden || S.signingOut || $(".lock")) return go(); load().then(go); };
+    const whoSheet = async () => { try { const m = await call("chat.members", { channel: id }); sheet(`<h3>${esc(d.title)}</h3><div class="picklist">${m.map((x) => `<div class="talkrow">${face(x)}<span class="tx"><b>${esc(x.title)}${x.me ? " (you)" : ""}</b></span></div>`).join("")}</div>`); } catch (e) { toast(e.message, "err"); } };
+    const setReply = (m) => { reply = m; const b = $("#re"); b.hidden = !m; b.innerHTML = m ? `<span><b>${esc(m.mine ? "You" : m.who)}</b>${esc((m.text || m.file_name || m.type).slice(0, 90))}</span><button type="button" aria-label="Cancel reply">×</button>` : ""; if (m) { $("button", b).onclick = () => setReply(null); tx.focus(); } };
+    const push = async (item) => {
+      item.state = "wait"; if (!out.includes(item)) out.push(item);
+      if (here2() && d) draw(true);
+      try { await item.send(); out.splice(out.indexOf(item), 1); } catch (e) { item.state = "bad"; toast(e.message, "err"); }
+      if (here2()) { sig = ""; busyLoad = false; await load(true); if (item.state === "bad" && d) draw(true); }
+    };
+    const stamp = () => { const n = new Date(), p = (x) => String(x).padStart(2, "0"); return `${today()} ${p(n.getHours())}:${p(n.getMinutes())}:59.999`; };
+    const item = (o) => ({ id: "out" + Date.now() + Math.random(), mine: true, who: "", at: stamp(), type: "Text", text: "", quote: reply ? { who: reply.mine ? "You" : reply.who, text: (reply.text || reply.file_name || "").slice(0, 120) } : null, ...o });
+    const f = $("#say");
+    f.onsubmit = (e) => {
+      e.preventDefault(); const text = tx.value.trim(); if (!text || !d) return;
+      const re = reply ? reply.id : ""; const it = item({ text }); it.send = () => call("chat.send", { channel: id, text, reply_to: re }, true);
+      tx.value = ""; S.drafts[id] = ""; grow(); setReply(null); buzz(6); push(it); tx.focus();
+    };
+    tx.oninput = () => { grow(); S.drafts[id] = tx.value; };
+    tx.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); f.requestSubmit(); } };
+    $("#fl").onchange = async (e) => {
+      try {
+        const x = await readFile(e.target.files[0]); e.target.value = ""; if (!x || !d) return;
+        const text = tx.value.trim(), re = reply ? reply.id : "";
+        const ok = await new Promise((res) => { let yes = false; const c = sheet(`<h3>Send ${x.preview ? "this photo" : "this file"}?</h3>${x.preview ? `<img class="sendpic" src="${x.preview}" alt="">` : `<p><b>${esc(x.name)}</b></p>`}<div class="btns two"><button class="btn line" data-n>Cancel</button><button class="btn" data-y>Send</button></div>`, (el, close) => { $("[data-n]", el).onclick = close; $("[data-y]", el).onclick = () => { yes = true; close(); res(true); }; }); const w = setInterval(() => { if (!document.body.contains($(".sendpic") || $("[data-y]"))) { clearInterval(w); if (!yes) res(false); } }, 200); return c; });
+        if (!ok) return;
+        const it = item({ type: x.preview ? "Image" : "File", file: x.preview || "#", file_name: x.name, text }); it.send = () => call("chat.send_file", { channel: id, file_name: x.name, file_data: x.data, text, reply_to: re }, true);
+        tx.value = ""; S.drafts[id] = ""; grow(); setReply(null); push(it);
+      } catch (er) { toast(er.message, "err"); }
+    };
+    log.onscroll = () => { if (atEnd()) $("#down").hidden = true; };
+    $("#down").onclick = () => { log.scrollTop = log.scrollHeight; };
+    log.onclick = (e) => {
+      const b = e.target.closest(".bub"); if (!b || e.target.closest("a, audio, button")) return;
+      const mid = b.parentElement.dataset.m, bad = out.find((x) => x.id === mid);
+      if (bad) { if (bad.state === "bad") push(bad); return; }
+      const m = older.concat(d.rows).find((x) => x.id === mid); if (!m || d.archived) return;
+      sheet(`<div class="btns acts"><button class="btn line" data-r>Reply</button>${m.text ? `<button class="btn line" data-c>Copy the words</button>` : ""}${m.mine ? `<button class="btn red" data-d>Delete for everyone</button>` : ""}</div>`, (el, close) => {
+        $("[data-r]", el).onclick = () => { close(); setReply(m); };
+        const c = $("[data-c]", el); if (c) c.onclick = async () => { close(); try { await navigator.clipboard.writeText(m.text); toast("Copied", "ok"); } catch (x) { toast("This phone didn't allow copying", "err"); } };
+        const x = $("[data-d]", el); if (x) x.onclick = async () => { close(); try { await call("chat.remove", { message: m.id }, true); older = older.filter((o) => o.id !== m.id); load(); } catch (er) { toast(er.message, "err"); } };
+      });
+    };
+    await load(true); setTimeout(tick, 4000);
+  }
+  // Keep the writing box just above the keyboard.
+  if (window.visualViewport) {
+    const fit = () => document.documentElement.style.setProperty("--kb", Math.max(0, Math.round(window.innerHeight - visualViewport.height - visualViewport.offsetTop)) + "px");
+    visualViewport.addEventListener("resize", () => { const l = $("#log"), end = l && l.scrollHeight - l.scrollTop - l.clientHeight < 90; fit(); if (end) l.scrollTop = l.scrollHeight; }); visualViewport.addEventListener("scroll", fit);
+  }
+
+  // Send a document to a colleague or group, with a line of text.
+  const SHAREABLE = ["Customer", "Quotation", "Sales Order", "Sales Invoice", "Delivery Note", "Purchase Invoice", "Payment Entry"];
+  const shareBtn = (doctype, name) => can("chat") && SHAREABLE.includes(doctype) ? `<button type="button" class="btn line sharebtn" data-share="${esc(doctype)}" data-name="${esc(name)}">${BZ("baraza-small")} Talk about this in ${esc(chatName())}</button>` : "";
+  document.addEventListener("click", async (e) => {
+    const s = e.target.closest && e.target.closest("[data-share]"); if (!s) return;
+    let d; try { d = await busy(s, () => call("chat.inbox")); } catch (x) { return toast(x.message, "err"); }
+    sheet(`<h3>Who should see it?</h3><p>${esc(s.dataset.share)} ${esc(s.dataset.name)}. They can open it only if their role allows.</p><div class="field"><input id="shq" placeholder="Add a message, e.g. Please check this" maxlength="500"></div><div id="shl">${talkList(d, "")}</div>`, (el, close) => {
+      $$(".talkrow", el).forEach((b) => b.onclick = async () => {
+        try { const id = await openTalk(b); await call("chat.share", { channel: id, doctype: s.dataset.share, name: s.dataset.name, text: $("#shq", el).value.trim() }, true); close(); toast(`Sent to ${$("b", b).textContent}`, "ok"); setTimeout(() => nav("#/chat/" + encodeURIComponent(id)), 80); } catch (x) { toast(x.message, "err"); }
+      });
+    });
+  });
+
   async function salesOptions() { return S.cache.salesOpt || (S.cache.salesOpt = await call("sales_options")); }
   async function customersList() { return (S.cache.sales || (S.cache.sales = await call("sales_home"))).customers; }
 
   async function viewPayment(customer) {
-    page("sales", header("Record a receipt", "Saved as a draft payment entry", customer ? "sales/c/" + encodeURIComponent(customer) : "sales"), skel(4));
+    page("sales", header("Record a receipt", "Money a customer has paid us", customer ? "sales/c/" + encodeURIComponent(customer) : "sales"), skel(4));
     let opt, customers, detail = null;
     try {
       [opt, customers] = await Promise.all([salesOptions(), customersList()]);
@@ -657,7 +1016,7 @@
     $("main").innerHTML = `<form id="f" autocomplete="off">
       ${photoField("Photo of the cheque or slip")}
       <div class="card">
-        <div class="field"><label>Customer</label><input name="customer" list="cust" value="${esc(customer || "")}" placeholder="Start typing…" required><datalist id="cust">${customers.map((c) => `<option value="${esc(c.name)}">`).join("")}</datalist></div>
+        <input type="hidden" name="customer" value="${esc(customer || "")}"><button type="button" class="pickbtn" id="cu"><small>Customer</small><b></b></button>
         <div class="field"><label>Against invoice</label><select name="invoice" id="inv"><option value="">Advance / not matched to an invoice</option>${invOpts(detail) || ""}</select></div>
         <div class="field amount"><label>Amount (${esc(opt.currency)})</label><input name="amount" inputmode="decimal" placeholder="0" required></div>
       </div>
@@ -670,16 +1029,20 @@
       <p class="note">Saved as a draft. Submit it in ERPNext once the money has cleared.</p></form>`;
     wirePhoto($("#f"), holder);
     const custIn = $("[name=customer]");
-    custIn.onchange = async () => {
-      if (!customers.some((c) => c.name === custIn.value)) return;
-      try { detail = await call("customer_detail", { customer: custIn.value }); $("#inv").innerHTML = `<option value="">Advance / not matched to an invoice</option>${invOpts(detail) || ""}`; } catch (e) { /* ignore */ }
-    };
+    const showCust = () => { const c = customers.find((x) => x.name === custIn.value); $("#cu b").textContent = c ? c.customer_name || c.name : custIn.value || "Choose a customer"; $("#cu").classList.toggle("set", !!custIn.value); };
+    showCust();
+    $("#cu").onclick = () => pickSheet("Customer", customers.map((c) => ({ id: c.name, title: c.customer_name || c.name, right: c.outstanding ? money(c.outstanding, "", { dp: 0 }) + " owed" : "" })), async (r) => {
+      custIn.value = r.id; showCust(); $("#inv").innerHTML = `<option value="">Loading invoices…</option>`;
+      let d = null; try { d = await call("customer_detail", { customer: r.id }); } catch (e) { toast(e.message, "err"); }
+      if (custIn.value !== r.id) return;   // another customer was chosen meanwhile
+      detail = d; $("#inv").innerHTML = `<option value="">Advance / not matched to an invoice</option>${invOpts(d) || ""}`;
+    });
     $("#inv").onchange = (e) => { const o = e.target.selectedOptions[0]; if (o && o.dataset.out && !$("[name=amount]").value) $("[name=amount]").value = o.dataset.out; };
     $("#f").onsubmit = async (e) => {
       e.preventDefault();
       const v = formData(e.target);
       v.amount = String(v.amount).replace(/[, ]/g, "");
-      if (!customers.some((c) => c.name === v.customer)) { toast("Pick a customer from the list", "err"); return; }
+      if (!customers.some((c) => c.name === v.customer)) { toast("Choose a customer", "err"); return; }
       if (!(Number(v.amount) > 0)) { toast("Enter the amount", "err"); return; }
       v.reference_date = v.posting_date;
       if (holder.file) { v.file_name = holder.file.name; v.file_data = holder.file.data; }
@@ -687,7 +1050,7 @@
         const r = await busy($("button[type=submit]", e.target), () => call("record_payment", { data: v }, true));
         S.cache.sales = null;
         sheet(`${TICK}<h3 class="center">Receipt saved</h3><p><b>${esc(r.name)}</b> · ${money(v.amount, opt.currency)} from ${esc(v.customer)}${Number(r.unallocated_amount) > 0 ? `<br>${money(r.unallocated_amount, opt.currency)} recorded as an advance.` : ""}</p>
-          <div class="btns"><a class="btn" href="${docUrl("Payment Entry", r.name)}">Open in ERPNext</a><a class="btn line" href="#/sales/c/${encodeURIComponent(v.customer)}" data-close>Back to customer</a></div>`,
+          <div class="btns"><a class="btn" href="#/approval/Payment%20Entry/${encodeURIComponent(r.name)}">See the receipt</a><a class="btn line" href="#/sales/c/${encodeURIComponent(v.customer)}" data-close>Back to customer</a></div>`,
           (el, close) => $$("[data-close]", el).forEach((a) => a.addEventListener("click", close)));
       } catch (err) { toast(err.message, "err"); }
     };
@@ -727,16 +1090,6 @@
     return s.slice(0, 5);
   }
 
-  function mountFab() {
-    if (!aiAvailable() || $(".ai-fab")) return;
-    const b = document.createElement("button");
-    b.className = "ai-fab";
-    b.setAttribute("aria-label", "Ask " + aiName());
-    b.innerHTML = `<span class="ring"></span><span class="ring r2"></span>${SPARK}`;
-    b.onclick = () => { buzz(10); openAssistant(); };
-    document.body.appendChild(b);
-  }
-
   function openAssistant(prefill) {
     if ($(".ai")) return;
     S.ai.open = true;
@@ -760,12 +1113,14 @@
     document.body.appendChild(panel);
     document.body.classList.add("ai-open");
     const close = () => {
-      S.ai.open = false;
+      if (!S.ai.open) return;
+      S.ai.open = false; done();
       panel.classList.add("closing");
       document.body.classList.remove("ai-open");
       setTimeout(() => panel.remove(), 260);
       if (rec) try { rec.stop(); } catch (e) { /* ignore */ }
     };
+    const done = overlay(close);
     $("[data-close]", panel).onclick = close;
     $("[data-new]", panel).onclick = () => { S.ai.messages = []; S.ai.image = null; renderAI(); };
     const input = $("#ai-in", panel);
@@ -832,7 +1187,7 @@
           ${p.state ? `<div class="st">${p.state === "done" ? "✓ Confirmed" : p.state === "cancelled" ? "Cancelled" : "Expired"}</div>` :
           `<div class="btns two"><button class="btn line sm" data-cancel="${i}">Cancel</button><button class="btn green sm" data-ok="${i}">Confirm</button></div>`}</div>`;
       }
-      if (m.doc) html += `<a class="ai-doc" href="${esc(m.doc.url)}">${ICON.doc}<span>Open ${esc(m.doc.name)}</span></a>`;
+      if (m.doc) html += `<a class="ai-doc" ${["Purchase Invoice", "Payment Entry", "Sales Invoice", "Sales Order", "Quotation", "Delivery Note"].includes(m.doc.doctype) ? `href="#/approval/${encodeURIComponent(m.doc.doctype)}/${encodeURIComponent(m.doc.name)}"` : `href="${esc(m.doc.url)}" data-desk`}>${ICON.doc}<span>Open ${esc(m.doc.name)}</span></a>`;
       return html + "</div></div>";
     }).join("") + (S.ai.busy ? `<div class="msg bot"><span class="ai-av sm">${SPARK}</span><div class="bubble typing"><i></i><i></i><i></i></div></div>` : "");
     $$("[data-ok]", body).forEach((b) => b.onclick = () => confirmAI(Number(b.dataset.ok), true, b));
@@ -1005,12 +1360,16 @@
     const t = $(".tabs");
     if (t) {
       const on = $(".tabs a.on");
-      t.outerHTML = tabs(on ? on.getAttribute("href").slice(2) : "home");
+      t.outerHTML = tabs(on ? on.getAttribute("href").slice(2) : "menu");
+      $(".tabs").classList.add("still");
     }
-    $$('.quick a[href="#/approvals"]').forEach((a) => {
-      const old = $(".badge", a);
+    tileBadge("#/approvals", n); needsYou();
+  }
+  function tileBadge(href, n) {
+    $$(`.gtiles a[href="${href}"] .ic`).forEach((ic) => {
+      const old = $(".badge", ic);
       if (old) old.remove();
-      if (n) a.insertAdjacentHTML("beforeend", `<span class="badge">${n}</span>`);
+      if (n) ic.insertAdjacentHTML("beforeend", `<i class="badge">${n > 99 ? "99+" : n}</i>`);
     });
   }
 
@@ -1102,14 +1461,75 @@
     });
   }
 
+  // ==================================================================== ALERTS
+  const pushOk = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const unb = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  async function pushSub() { const reg = await navigator.serviceWorker.ready; return reg.pushManager.getSubscription(); }
+  async function savePush(sub) { const j = sub.toJSON(); await call("alerts.subscribe", { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, true); }
+  async function pushOn(key) {
+    if (await Notification.requestPermission() !== "granted") throw new Error("Notifications are blocked for Aqiq Pulse. Allow them in the phone's settings, then try again.");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    const mine = sub && sub.options.applicationServerKey ? btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
+    if (sub && mine !== key) { await sub.unsubscribe(); sub = null; }
+    await savePush(sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb(key) }));
+  }
+  function setChatUnread(n) {
+    if ((n || 0) === (S.chatUnread || 0)) return;
+    S.chatUnread = n || 0; drawChatCard();
+    const a = $('.tabs a[href="#/chat"]'); if (!a) return;
+    const d = $(".dot", a); if (d) d.remove();
+    if (S.chatUnread) a.insertAdjacentHTML("beforeend", `<span class="dot">${S.chatUnread > 99 ? "99+" : S.chatUnread}</span>`);
+  }
+  function setUnread(n) {
+    S.unread = n || 0;
+    $$(".bell").forEach((b) => { b.outerHTML = bell(); });
+    tileBadge("#/alerts", S.unread);
+    try { if (navigator.setAppBadge) (S.unread ? navigator.setAppBadge(S.unread) : navigator.clearAppBadge()).catch(() => {}); } catch (e) { /* ignore */ }
+  }
+  async function pollAlerts(first) {
+    if (document.hidden || S.signingOut || !S.boot || S.polling || $(".lock")) return;
+    S.polling = true;
+    try {
+      const r = await call("alerts.poll");
+      const fresh = r.latest && r.latest.name !== S.lastAlert && !first;
+      S.lastAlert = r.latest ? r.latest.name : S.lastAlert;
+      const changed = r.unread !== S.unread;
+      if (changed || fresh) setUnread(r.unread);
+      if (r.chat !== undefined) {
+        const more = r.chat > (S.chatUnread || 0); if (S.today && r.chat !== S.chatUnread) S.today.chat_from = r.chat_from || []; setChatUnread(r.chat);
+        if (more && !first && !/^chat/.test(keyNow())) toast(`New message in ${chatName()}${(r.chat_from || []).length ? ": " + r.chat_from[0] : ""}`, "ok");
+        if (more && keyNow() === "chat") viewChats(true);
+      }
+      if (fresh) toast(r.latest.subject, "ok");
+      if ((changed || fresh) && !first && (can("approve") || can("expenses"))) { await loadApprovals(true); refreshBadges(); if (location.hash === "#/approvals") viewApprovals(); }
+      if (fresh && location.hash === "#/alerts") viewAlerts();
+    } catch (e) { /* try again next time */ } finally { S.polling = false; }
+  }
+  async function viewAlerts() {
+    page("more", header("Alerts", "Approvals and updates", "home"), skel(4));
+    let d; try { d = await call("alerts.inbox"); } catch (e) { return failCard(e); }
+    setUnread(d.rows.filter((x) => !x.read).length);
+    let on = false; if (pushOk()) try { on = Notification.permission === "granted" && !!(await Promise.race([pushSub(), new Promise((z) => setTimeout(z, 1500))])); } catch (e) { /* ignore */ }
+    const ios = /iP(hone|ad|od)/.test(navigator.userAgent);
+    const card = on ? `<div class="card alertset"><span>${BELL}<b>Alerts are on for this phone</b></span><div class="btns two"><button class="btn line sm" id="tst">Send a test</button><button class="btn line sm" id="off">Turn off</button></div></div>`
+      : pushOk() && d.push_key ? `<div class="card alertset"><span>${BELL}<b>Get alerts on this phone</b></span><p>You'll be told when something needs your approval, when yours is approved${can("chat") ? ", or when a colleague writes to you" : ""}, even when the app is closed.</p><button class="btn" id="on">Turn on alerts</button></div>`
+        : `<div class="card alertset"><span>${BELL}<b>Phone alerts</b></span><p>${ios ? "On iPhone, first add Aqiq Pulse to the Home Screen and open it from there. It needs iOS 16.4 or later." : "This browser can't show alerts when the app is closed. Try Chrome on Android."}</p></div>`;
+    const canOpen = ["Payment Entry", "Purchase Invoice", "Quotation", "Sales Order", "Sales Invoice", "Delivery Note"];
+    const href = (x) => !x.document_type ? "" : canOpen.includes(x.document_type) || /^(Needs your approval|Approved|Rejected|Under Review)/.test(x.subject) ? apHref({ doctype: x.document_type, name: x.document_name }) : docUrl(x.document_type, x.document_name);
+    $("main").innerHTML = `${card}${d.rows.some((x) => !x.read) ? `<button class="linkbtn" id="all" style="display:block;margin:0 0 6px auto">Mark all as read</button>` : ""}
+      <div class="card">${d.rows.length ? `<ul class="list alerts">${d.rows.map((x) => { const h = href(x), t = /^Needs your approval/.test(x.subject) ? "ask" : /^Approved/.test(x.subject) ? "yes" : /^Rejected/.test(x.subject) ? "no" : ""; return `<li class="${x.read ? "" : "new"}"><${h ? `a href="${esc(h)}" ${h[0] === "#" ? "" : "data-desk"}` : "div"} class="row" data-al="${esc(x.name)}"><i class="${t}"></i><div class="main"><div class="t">${esc(x.subject)}</div>${x.detail ? `<div class="m">${esc(x.detail)}</div>` : ""}<div class="m">${esc(x.when)}</div></div></${h ? "a" : "div"}></li>`; }).join("")}</ul>` : `<div class="empty"><b>No alerts yet</b></div>`}</div>`;
+    $$("[data-al]").forEach((a) => a.addEventListener("click", () => { if (a.closest("li").classList.contains("new")) call("alerts.mark_read", { name: a.dataset.al }, true).then((r) => setUnread(r.unread)).catch(() => {}); }));
+    const g = (id, fn) => { const b = $(id); if (b) b.onclick = async () => { try { await busy(b, fn); } catch (e) { toast(e.message, "err"); } }; };
+    g("#all", async () => { const r = await call("alerts.mark_read", {}, true); setUnread(r.unread); viewAlerts(); });
+    g("#on", async () => { await pushOn(d.push_key); toast("Alerts are on", "ok"); viewAlerts(); });
+    g("#tst", async () => { await call("alerts.test", {}, true); toast("Sent. It should arrive in a few seconds.", "ok"); });
+    g("#off", async () => { const s = await pushSub(); if (s) { await call("alerts.unsubscribe", { endpoint: s.endpoint }, true); await s.unsubscribe(); } toast("Alerts are off for this phone"); viewAlerts(); });
+  }
+
   // ==================================================================== MORE: every module in one place
   function viewMore() {
-    const sec = (t, items) => { const on = items.filter((x) => x[0]); return on.length ? `<div class="sec">${t}</div><div class="quick">${on.map(([, h, l, ic]) => `<a href="${h}"><span class="ic">${ic}</span>${esc(l)}</a>`).join("")}</div>` : ""; };
-    page("more", header("All features", "Everything you can use"),
-      sec("Sell", [[can("pos"), "#/pos", "Point of sale", IC2.till], [can("invoice"), "#/sell/invoice", "Invoice", ICON.receipt], [can("delivery"), "#/sell/delivery", "Delivery note", IC2.truck], [can("sales"), "#/sell/Quotation", "Quotation", ICON.doc], [can("sales"), "#/sell/Sales%20Order", "Sales order", ICON.cart], [can("sales"), "#/sales/pay", "Record receipt", ICON.cash]])
-      + sec("Customers", [[can("crm"), "#/crm", "CRM", IC2.people], [can("crm"), "#/crm/visit", "Visit check-in", IC2.pin], [can("crm"), "#/crm/new-lead", "New lead", IC2.plus], [can("sales"), "#/dues", "Dues & ageing", IC2.dues], [can("sales"), "#/sales", "Customers", ICON.user], [can("team"), "#/crm/team", "Team visits", IC2.pin]])
-      + sec("Spend and approve", [[can("expenses"), "#/expenses/new", "New expense", ICON.camera], [can("expenses"), "#/expenses", "My expenses", ICON.receipt], [can("approve") || can("expenses"), "#/approvals", "Approvals", ICON.check]])
-      + sec("Me", [[can("hr"), "#/hr", "Check in / out", ICON.clock], [can("hr"), "#/hr/leave", "Apply leave", ICON.plane], [can("hr"), "#/hr/advance", "Salary advance", ICON.hand]]));
+    page("more", header("All features", "Everything you can use"), moduleGroups());
   }
 
   // ==================================================================== DUES AND AGEING
@@ -1120,7 +1540,7 @@
   }
   const ageLegend = (t) => `<ul class="ages">${BUCKETS.map(([k, l, c]) => `<li><i class="${c}"></i><span>${l}</span><b>${money(t[k], "", { dp: 0 })}</b></li>`).join("")}</ul>`;
   async function viewDues() {
-    page("sales", header("Dues & ageing", "What customers owe, by due date", "sales"), skel(5));
+    page("sales", header("Dues", "Who owes us, and how late", "sales"), skel(5));
     let d; try { d = await call("dues.summary"); } catch (e) { return failCard(e); }
     const t = d.total;
     $("main").innerHTML = `<div class="kpis"><div class="kpi big"><div class="l">Total owed</div><div class="v">${money(t.due, d.currency, { dp: 0 })}</div><div class="s">${money(t.overdue, d.currency, { dp: 0 })} is overdue${t.advance ? ` · ${money(t.advance, "", { dp: 0 })} held in advance` : ""}</div></div></div>
@@ -1138,7 +1558,7 @@
     draw();
   }
   async function viewDue(name) {
-    page("sales", header(name, "Dues & ageing", "dues"), skel(5));
+    page("sales", header(name, "What they owe", "dues"), skel(5));
     let d; try { d = await call("dues.customer", { name }); } catch (e) { return failCard(e); }
     const t = d.total, open = d.lines.filter((l) => l.outstanding > 0), late = open.filter((l) => l.days > 0);
     const list = (late.length ? late : open).slice(0, 12).map((l) => `• ${l.name}: ${money(l.outstanding, d.currency)}${l.days > 0 ? `, ${l.days} day${l.days > 1 ? "s" : ""} overdue` : `, due ${fmtDate(l.due_date)}`}`).join("\n");
@@ -1148,7 +1568,7 @@
       ${over ? `<div class="card warnc"><b>Over the credit limit</b> of ${money(d.credit_limit, d.currency, { dp: 0 })}</div>` : ""}
       <div class="card" style="margin-top:12px"><h2>Ageing</h2>${ageBar(t)}${ageLegend(t)}</div>
       ${open.length ? `<div class="card"><h2>Remind the customer</h2><div class="btns two">${d.whatsapp ? `<a class="btn green sm" target="_blank" data-ch="WhatsApp" href="https://wa.me/${d.whatsapp}?text=${enc(text)}">${IC2.chat} WhatsApp</a>` : `<button class="btn green sm" data-share>${IC2.chat} Share message</button>`}${d.email ? `<a class="btn line sm" target="_blank" data-ch="Email" href="mailto:${esc(d.email)}?subject=${enc("Payment reminder from " + d.company)}&body=${enc(text)}">${IC2.mail} Email</a>` : d.phone ? `<a class="btn line sm" href="tel:${esc(d.phone)}">${IC2.phone} Call</a>` : ""}</div><p class="note">You can read and change the message before you send it.</p></div>` : ""}
-      <a class="btn" style="margin-bottom:12px" href="#/sales/pay/${enc(d.name)}">${ICON.cash} Record a receipt</a>
+      ${can("receipt") ? `<a class="btn" style="margin-bottom:12px" href="#/sales/pay/${enc(d.name)}">${ICON.cash} Record a receipt</a>` : ""}
       <div class="card"><h2>Open items</h2>${d.lines.length ? `<ul class="list">${d.lines.map((l) => { const inside = `<div class="main"><div class="t">${esc(l.name)}</div><div class="m">${esc(l.doctype === "Sales Invoice" ? "" : l.doctype + " · ")}${esc(fmtDate(l.date))}${l.outstanding > 0 && l.due_date ? " · due " + esc(fmtDate(l.due_date)) : ""}</div></div><div class="r">${money(l.outstanding)}<div class="m">${l.outstanding < 0 ? `<span class="chip green">Advance</span>` : l.days ? `<span class="chip ${l.days > 60 ? "red" : "amber"}">${l.days} days late</span>` : `<span class="chip blue">Not due</span>`}</div></div>`;
         return l.doctype === "Sales Invoice" ? `<li><a class="row" href="#/sales/doc/Sales%20Invoice/${enc(l.name)}">${inside}</a></li>` : `<li>${inside}</li>`; }).join("")}</ul>` : `<div class="empty">Nothing outstanding</div>`}</div>`;
     $$("[data-ch]").forEach((a) => a.addEventListener("click", () => call("dues.log_reminder", { name: d.name, channel: a.dataset.ch }, true).catch(() => {})));
@@ -1161,7 +1581,7 @@
   async function sellOptions() { return S.cache.sell || (S.cache.sell = await call("selling.options")); }
   async function viewSell(kind, customer, opp) {
     const T = { Quotation: "New quotation", "Sales Order": "New sales order", invoice: "New invoice", delivery: "New delivery note" };
-    if (!T[kind]) return (location.hash = "#/sales");
+    if (!T[kind]) return (here.hash = "#/sales");
     page("sales", header(T[kind], opp ? "From the opportunity" : "Saved as a draft for approval", opp ? "crm/opp/" + enc(opp) : customer ? "sales/c/" + enc(customer) : "sales"), skel(4));
     let o, od = null; try { [o, od] = await Promise.all([sellOptions(), opp ? call("crm.opportunity", { name: opp }) : null]); } catch (e) { return failCard(e); }
     const cur = o.currency, lines = [], find = (c) => o.items.find((i) => i.name === c);
@@ -1194,7 +1614,7 @@
             : call("selling.create", { data: { kind: mode, customer: cust.id, warehouse: v("#wh"), due_date: v("#due"), po_no: v("#po"), notes: v("#nt"), items } }, true));
         S.cache.sales = null; S.approvals = null;
         toast(`${r.name} saved as a draft`, "ok");
-        location.replace("#/sales/doc/" + enc(r.doctype || kind) + "/" + enc(r.name));
+        nav("#/sales/doc/" + enc(r.doctype || kind) + "/" + enc(r.name));
       } catch (err) { toast(err.message, "err"); }
     };
   }
@@ -1207,17 +1627,18 @@
         ${d.docstatus === 0 ? `<p class="note">Waiting for a manager to approve.${d.deliver ? " The delivery note will be made then." : ""}</p>` : ""}</div>
       ${d.can_approve ? `<button class="btn green" id="ap" style="margin-bottom:10px">Approve</button>` : ""}
       ${d.next.map(([t, l], i) => `<button class="btn ${i ? "line" : ""}" data-next="${esc(t)}" style="margin-bottom:10px">${esc(l)}</button>`).join("")}
-      ${doctype === "Sales Invoice" && d.docstatus === 1 && d.outstanding > 0 ? `<a class="btn line" style="margin-bottom:10px" href="#/sales/pay/${enc(d.customer)}">${ICON.cash} Record a receipt</a>` : ""}
+      ${doctype === "Sales Invoice" && d.docstatus === 1 && d.outstanding > 0 && can("receipt") ? `<a class="btn line" style="margin-bottom:10px" href="#/sales/pay/${enc(d.customer)}">${ICON.cash} Record a receipt</a>` : ""}
       <div class="card"><h2>Items</h2><ul class="list">${d.items.map((i) => `<li><div class="main"><div class="t">${esc(i.item)}</div><div class="m">${i.qty} ${esc(i.uom || "")} × ${money(i.rate)}</div></div><div class="r">${money(i.amount)}</div></li>`).join("")}</ul></div>
       ${d.payments.length ? `<div class="card"><h2>Paid by</h2><ul class="list">${d.payments.map((p) => `<li><div class="main"><div class="t">${esc(p.mode)}</div>${p.reference ? `<div class="m">${esc(p.reference)}</div>` : ""}</div><div class="r">${money(p.amount)}</div></li>`).join("")}</ul></div>` : ""}
-      <div class="btns two"><a class="btn line sm" target="_blank" href="/api/method/frappe.utils.print_format.download_pdf?doctype=${enc(doctype)}&name=${enc(name)}">${ICON.doc} PDF</a>${d.is_lead ? "" : `<a class="btn line sm" href="#/sales/c/${enc(d.customer)}">Customer</a>`}</div>`;
+      ${shareBtn(doctype, name)}
+      <div class="btns two" style="margin-top:10px"><a class="btn line sm" target="_blank" href="/api/method/frappe.utils.print_format.download_pdf?doctype=${enc(doctype)}&name=${enc(name)}">${ICON.doc} PDF</a>${d.is_lead ? "" : `<a class="btn line sm" href="#/sales/c/${enc(d.customer)}">Customer</a>`}</div>`;
     const ap = $("#ap");
     if (ap) ap.onclick = async () => {
       if (!await confirmSheet("Approve?", `${doctype} ${name}, ${money(d.grand_total, d.currency)} for ${d.customer_name}.${doctype === "Sales Invoice" ? " This posts it to the books." : doctype === "Delivery Note" ? " This takes the goods out of stock." : ""}`, "Approve", "green")) return;
       try { const r = await busy(ap, () => call("selling.approve", { doctype, name }, true)); S.approvals = null; approvedToast(r); viewSalesDoc(doctype, name); } catch (e) { toast(e.message, "err"); }
     };
     $$("[data-next]").forEach((b) => b.onclick = async () => {
-      try { const r = await busy(b, () => call("selling.make_next", { doctype, name, target: b.dataset.next }, true)); S.approvals = null; toast(`${r.name} saved as a draft`, "ok"); location.hash = "#/sales/doc/" + enc(r.doctype) + "/" + enc(r.name); } catch (e) { toast(e.message, "err"); }
+      try { const r = await busy(b, () => call("selling.make_next", { doctype, name, target: b.dataset.next }, true)); S.approvals = null; toast(`${r.name} saved as a draft`, "ok"); here.hash = "#/sales/doc/" + enc(r.doctype) + "/" + enc(r.name); } catch (e) { toast(e.message, "err"); }
     });
   }
   function approvedToast(r) {
@@ -1229,19 +1650,19 @@
   async function crmOptions() { return S.cache.crmOpt || (S.cache.crmOpt = await call("crm.form_options")); }
   const visitLine = (v, who) => `<li><div class="main"><div class="t">${esc(who ? v.user_name : v.party_name)}</div><div class="m">${esc(fmtTime(v.check_in))}${v.check_out ? "–" + esc(fmtTime(v.check_out)) + " · " + v.minutes + " min" : " · still there"}${v.outcome ? " · " + esc(v.outcome) : ""}</div>${v.notes ? `<div class="m">${esc(v.notes)}</div>` : ""}</div><div class="r"><a class="pinl" target="_blank" href="${mapUrl(v.latitude, v.longitude)}">${IC2.pin} Map</a>${v.distance != null ? `<div class="m ${v.distance > 500 ? "neg" : ""}">${metres(v.distance)} from pin</div>` : ""}</div></li>`;
   async function viewCRM() {
-    page("crm", header("CRM", "From first meeting to invoice"), skel(5));
+    page("crm", header("Clients", "From first meeting to sale"), skel(5));
     let d; try { d = await call("crm.home"); } catch (e) { return failCard(e); }
     const max = Math.max(1, ...d.stages.map(([, , s]) => s.count));
     const v = d.open_visit;
     $("main").innerHTML = `${v ? `<div class="card visit-on"><small>You're at</small><b>${esc(v.party_name)}</b><span>Since ${esc(fmtTime(v.check_in))}</span><a class="btn" href="#/crm/out">Check out</a></div>` : `<div class="btns two" style="margin-bottom:12px"><a class="btn" href="#/crm/visit">${IC2.pin} Check in</a><a class="btn line" href="#/crm/new-lead">+ New lead</a></div>`}
-      <div class="card"><h2>Pipeline</h2><div class="funnel">${d.stages.map(([k, l, s]) => `<a href="#/crm/stage/${k}"><span>${esc(l)}</span><i><u style="width:${Math.max(s.count ? 6 : 0, (s.count / max) * 100).toFixed(0)}%"></u></i><b>${s.count}</b><em>${s.amount ? money(s.amount, "", { compact: true, dp: 0 }) : ""}</em></a>`).join("")}</div></div>
+      <div class="card"><h2>Where your deals are</h2><div class="funnel">${d.stages.map(([k, l, s]) => `<a href="#/crm/stage/${k}"><span>${esc(l)}</span><i><u style="width:${Math.max(s.count ? 6 : 0, (s.count / max) * 100).toFixed(0)}%"></u></i><b>${s.count}</b><em>${s.amount ? money(s.amount, "", { compact: true, dp: 0 }) : ""}</em></a>`).join("")}</div></div>
       ${d.tasks.length ? `<div class="card"><h2>Follow-ups</h2><ul class="list">${d.tasks.map((t) => `<li><button class="tickb" data-task="${esc(t.name)}" aria-label="Done"></button><a class="main plain" href="${t.reference_type === "Opportunity" ? "#/crm/opp/" + enc(t.reference_name) : "#/crm/p/" + t.reference_type + "/" + enc(t.reference_name)}"><div class="t">${esc(t.description)}</div><div class="m ${t.late ? "neg" : ""}">${t.date ? esc(fmtDate(t.date)) : ""}${t.late ? " · late" : ""}</div></a></li>`).join("")}</ul></div>` : ""}
       <div class="card"><h2>My visits today ${d.is_manager ? `<a href="#/crm/team">Team</a>` : ""}</h2>${d.my_visits.length ? `<ul class="list">${d.my_visits.map((x) => visitLine(x)).join("")}</ul>` : `<div class="empty">No visits yet today</div>`}</div>`;
     $$("[data-task]").forEach((b) => b.onclick = async () => { try { await call("crm.close_task", { name: b.dataset.task }, true); b.closest("li").remove(); toast("Done", "ok"); } catch (e) { toast(e.message, "err"); } });
   }
   async function viewStage(stage) {
     const T = { leads: "Leads", opportunities: "Opportunities", quotations: "Quotations", orders: "Orders" };
-    page("crm", header(T[stage] || "CRM", "Open", "crm"), skel(5));
+    page("crm", header(T[stage] || "Clients", "Open", "crm"), skel(5));
     let d; try { d = await call("crm.pipeline", { stage }); } catch (e) { return failCard(e); }
     const href = (r) => r.doctype === "Lead" ? "#/crm/p/Lead/" + enc(r.name) : r.doctype === "Opportunity" ? "#/crm/opp/" + enc(r.name) : "#/sales/doc/" + enc(r.doctype) + "/" + enc(r.name);
     $("main").innerHTML = `${stage === "leads" ? `<a class="btn" style="margin-bottom:12px" href="#/crm/new-lead">+ New lead</a>` : ""}<div class="search">${ICON.search}<input id="q" type="search" placeholder="Search ${d.rows.length}"></div><div class="card" id="pl"></div>`;
@@ -1260,7 +1681,7 @@
       if (!v.lead_name && !v.company_name) return toast("Enter the company or the person", "err");
       try {
         if (v.here) { const p = await needPosition(btn); Object.assign(v, { latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy }); }
-        const r = await busy(btn, () => call("crm.create_lead", { data: v }, true)); toast("Lead saved", "ok"); location.replace("#/crm/p/Lead/" + enc(r.name));
+        const r = await busy(btn, () => call("crm.create_lead", { data: v }, true)); toast("Lead saved", "ok"); nav("#/crm/p/Lead/" + enc(r.name));
       } catch (err) { toast(err.message, "err"); }
     };
   }
@@ -1277,7 +1698,7 @@
       ${d.quotations.length ? `<div class="card"><h2>Quotations</h2><ul class="list">${d.quotations.map((q) => `<li><a class="row" href="#/sales/doc/Quotation/${enc(q.name)}"><div class="main"><div class="t">${esc(q.name)}</div><div class="m">${esc(fmtDate(q.transaction_date))}</div></div><div class="r">${money(q.amount, q.currency, { dp: 0 })}<div class="m">${chipFor(q.status)}</div></div></a></li>`).join("")}</ul></div>` : ""}
       <div class="card"><h2>Visits</h2>${d.visits.length ? `<ul class="list">${d.visits.map((v) => `<li class="vd">${esc(fmtDate(v.check_in))}</li>` + visitLine(v, true)).join("")}</ul>` : `<div class="empty">No visits yet</div>`}</div>
       <button class="btn line sm" id="pin">${IC2.pin} ${d.place ? "Move their pin to where I am" : "Pin their location here"}</button>`;
-    const cv = $("#conv"); if (cv) cv.onclick = async () => { try { const r = await busy(cv, () => call("crm.lead_to_customer", { name }, true)); S.cache.sell = S.cache.sales = null; toast("Customer created", "ok"); location.hash = "#/sales/c/" + enc(r.name); } catch (e) { toast(e.message, "err"); } };
+    const cv = $("#conv"); if (cv) cv.onclick = async () => { try { const r = await busy(cv, () => call("crm.lead_to_customer", { name }, true)); S.cache.sell = S.cache.sales = null; toast("Customer created", "ok"); here.hash = "#/sales/c/" + enc(r.name); } catch (e) { toast(e.message, "err"); } };
     $("#pin").onclick = async (e) => { const b = e.currentTarget; if (d.place && !await confirmSheet("Move the pin?", `${d.title}'s pin will move to where you are standing now.`, "Move it")) return; try { const p = await needPosition(b); await call("crm.set_place", { data: { party_type: type, party: name, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy } }, true); toast("Location saved", "ok"); viewParty(type, name); } catch (err) { toast(err.message, "err"); } };
   }
   async function viewVisit(type, name) {
@@ -1296,13 +1717,13 @@
     $("#go").onclick = async (e) => {
       const b = e.currentTarget; if (!who) return toast("Choose who you're visiting", "err");
       try { const p = await needPosition(b); const r = await busy(b, () => call("crm.check_in", { data: { party_type: who.type, party: who.id, purpose, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, save_place: $("#sv").hidden || $("#sv input").checked ? 1 : 0 } }, true));
-        toast(r.distance != null ? `Checked in, ${metres(r.distance)} from their pin` : "Checked in", "ok"); location.replace("#/crm"); } catch (err) { toast(err.message, "err"); }
+        toast(r.distance != null ? `Checked in, ${metres(r.distance)} from their pin` : "Checked in", "ok"); nav("#/crm"); } catch (err) { toast(err.message, "err"); }
     };
   }
   async function viewCheckOut() {
     page("crm", header("Check out", "How did it go?", "crm"), skel(3));
     let d, o; try { [d, o] = await Promise.all([call("crm.home"), crmOptions()]); } catch (e) { return failCard(e); }
-    const v = d.open_visit; if (!v) return (location.hash = "#/crm");
+    const v = d.open_visit; if (!v) return (here.hash = "#/crm");
     const holder = { file: null }; let outcome = "";
     $("main").innerHTML = `<div class="card"><small class="m2">Visit to</small><b class="big">${esc(v.party_name)}</b><div class="m2">Since ${esc(fmtTime(v.check_in))}${v.purpose ? " · " + esc(v.purpose) : ""}</div></div>
       <div class="card"><div class="field"><label>Outcome</label><div class="chipset" id="oc">${o.outcomes.map((x) => `<button type="button">${esc(x)}</button>`).join("")}</div></div><div class="field"><label>Notes</label><textarea id="nt" placeholder="What was agreed?"></textarea></div><div class="field" style="margin:0"><label>Follow up on</label><input type="date" id="fu" min="${today()}"></div></div>
@@ -1313,7 +1734,7 @@
       const b = e.currentTarget; if (!outcome) return toast("Choose the outcome", "err");
       try {
         const r = await busy(b, async () => { const p = await getPosition(); return call("crm.check_out", { data: { name: v.name, outcome, notes: $("#nt").value, next_follow_up: $("#fu").value, latitude: p ? p.latitude : "", longitude: p ? p.longitude : "", accuracy: p ? p.accuracy : "", file_name: holder.file && holder.file.name, file_data: holder.file && holder.file.data } }, true); });
-        toast(`Visit saved, ${r.minutes} min`, "ok"); location.replace("#/crm");
+        toast(`Visit saved, ${r.minutes} min`, "ok"); nav("#/crm");
       } catch (err) { toast(err.message, "err"); }
     };
   }
@@ -1327,7 +1748,7 @@
     $("#add").onclick = () => pickSheet("Add item", itemRows(s.items, cur), (r) => { addLine(lines, r.item); draw(); });
     $("#go").onclick = async (e) => {
       const amount = num($("#am").value); if (!amount && !lines.length) return toast("Add items or an expected value", "err");
-      try { const r = await busy(e.currentTarget, () => call("crm.create_opportunity", { data: { party_type: type, party: name, amount, expected_closing: $("#ec").value, sales_stage: $("#st").value, notes: $("#nt").value, items: lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate })) } }, true)); toast("Opportunity saved", "ok"); location.replace("#/crm/opp/" + enc(r.name)); } catch (err) { toast(err.message, "err"); }
+      try { const r = await busy(e.currentTarget, () => call("crm.create_opportunity", { data: { party_type: type, party: name, amount, expected_closing: $("#ec").value, sales_stage: $("#st").value, notes: $("#nt").value, items: lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate })) } }, true)); toast("Opportunity saved", "ok"); nav("#/crm/opp/" + enc(r.name)); } catch (err) { toast(err.message, "err"); }
     };
   }
   async function viewOpp(name) {
@@ -1390,7 +1811,7 @@
   async function viewPay() {
     page("sales", header("Checkout", "", "pos"), skel(4));
     let p; try { p = await posSetup(); } catch (e) { return failCard(e); }
-    const cart = posCart(), cur = p.currency; if (!cart.lines.length) return (location.hash = "#/pos");
+    const cart = posCart(), cur = p.currency; if (!cart.lines.length) return (here.hash = "#/pos");
     let total = 0, ready = false, seq = 0;
     const kindOf = (m) => (p.modes.find((x) => x.mode === m) || {}).kind;
     if (!cart.customer) cart.customer = p.customer ? { id: p.customer, title: (p.customers.find((c) => c.name === p.customer) || {}).customer_name || p.customer } : null;
@@ -1440,16 +1861,16 @@
       }
       if (x.waiting) { x.waiting = false; x.stale = true; x.lastRequest = x.request; x.request = null; savePos(); if ($("#pays")) { pays(); toast("No answer yet. Check the customer's phone, then type the code if they paid.", "err"); } }
     };
-    const draw = wireCart($("#cart"), cart.lines, cur, !!p.allow_rate_change, () => { if (!cart.lines.length) { clearPos(); location.hash = "#/pos"; return; } savePos(); quote(); });
+    const draw = wireCart($("#cart"), cart.lines, cur, !!p.allow_rate_change, () => { if (!cart.lines.length) { clearPos(); here.hash = "#/pos"; return; } savePos(); quote(); });
     cust(); pays(); cart.pays.filter((x) => x.waiting && x.request).forEach(poll); void draw;
     $("#cu").onclick = () => pickSheet("Customer", p.customers.map((c) => ({ id: c.name, title: c.customer_name, sub: c.mobile_no || "" })), (r) => { cart.customer = { id: r.id, title: r.title }; cust(); quote(); });
     const ds = $("#ds"); if (ds) ds.onchange = () => { cart.discount = num(ds.value); quote(); };
     $$("#md button").forEach((b) => b.onclick = () => { const m = b.dataset.m; if (cart.pays.some((x) => x.mode === m) && kindOf(m) === "cash") return; cart.pays.push({ mode: m, amount: Math.max(0, r2(total - paid())), reference: "" }); pays(); });
-    $("#void").onclick = async () => { if (locked()) return toast("An M-PESA payment is linked to this basket. Finish the sale.", "err"); if (await confirmSheet("Empty the basket?", "The items will be removed. Nothing has been posted.", "Empty it", "red")) { clearPos(); location.hash = "#/pos"; } };
+    $("#void").onclick = async () => { if (locked()) return toast("An M-PESA payment is linked to this basket. Finish the sale.", "err"); if (await confirmSheet("Empty the basket?", "The items will be removed. Nothing has been posted.", "Empty it", "red")) { clearPos(); here.hash = "#/pos"; } };
     $("#done").onclick = async (e) => {
       try {
         const r = await busy(e.currentTarget, () => call("pos.sell", { data: { client_id: cart.id, profile: p.profile, customer: cart.customer.id, discount: num(cart.discount), items: cart.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, ...(p.allow_rate_change ? { rate: l.rate } : {}) })), payments: cart.pays.map((x) => ({ mode: x.mode, amount: num(x.amount), reference: x.reference, request: x.request || null })) } }, true));
-        clearPos(); S.cache.pos = S.cache.sell = null; S.receipt = r; location.replace("#/pos/receipt/" + enc(r.name));
+        clearPos(); S.cache.pos = S.cache.sell = null; S.receipt = r; nav("#/pos/receipt/" + enc(r.name));
       } catch (err) { toast(err.message, "err"); state(); }
     };
   }
@@ -1478,11 +1899,96 @@
       ${d.sales.length ? `<div class="card"><h2>Sales</h2><ul class="list">${d.sales.map((s) => `<li><a class="row" href="#/pos/receipt/${enc(s.name)}"><div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.time)} · ${esc(s.customer)}</div></div><div class="r">${money(s.total)}</div></a></li>`).join("")}</ul></div>` : ""}`;
   }
 
+  // ------------------------------------------------------------------ navigation
+  // S.trail mirrors the browser's history, so Back (ours or the phone's) always goes to the screen the
+  // person came from, never to a form already sent and never out of the app by surprise.
+  S.trail = []; S.ov = []; S.ovIn = 0; S.view = 0;
+  const FORM = /^(sell(\/|$)|sales\/(new|pay)|expenses\/new|hr\/(leave|advance)|crm\/(new-lead|new-opp|quote|visit|out)|pos\/pay)/;
+  const keyNow = () => location.hash.replace(/^#\/?/, "").split("?")[0] || "home";
+  const topKey = () => S.trail[S.trail.length - 1];
+  const here = { set hash(h) { nav(h); } };
+  const unsaved = () => FORM.test(topKey() || "") && !/^pos/.test(topKey()) && (S.dirty || !!$("main .cl-row"));
+
+  // A pop-up takes one step in the history, so the phone's Back closes it and stays on the screen.
+  function overlay(close, hold) {
+    const o = { close, hold }; S.ov.push(o); ovSync();
+    return () => { const i = S.ov.indexOf(o); if (i > -1) { S.ov.splice(i, 1); setTimeout(ovSync, 0); } };
+  }
+  function ovSync() {
+    if (S.ovMoving) return;
+    while (S.ovIn < S.ov.length) { history.pushState({ ov: ++S.ovIn }, ""); }
+    if (S.ovIn > S.ov.length) { S.ovMoving = true; history.go(S.ov.length - S.ovIn); }
+    else if (!S.ovIn && S.afterOv) { const f = S.afterOv; S.afterOv = null; f(); }
+  }
+  window.addEventListener("popstate", () => {
+    if (keyNow() !== topKey()) return;                     // a change of screen: hashchange deals with it
+    if (S.ovMoving) { S.ovMoving = false; S.ovIn = (history.state && history.state.ov) || 0; return ovSync(); }
+    if (!S.ovIn) return;
+    S.ovIn = (history.state && history.state.ov) || 0;
+    while (S.ov.length > S.ovIn) {
+      const o = S.ov[S.ov.length - 1];
+      if (o.hold) return ovSync();
+      S.ov.pop(); o.close();
+    }
+  });
+  function settled(f) { S.ov.slice().reverse().forEach((o) => o.close()); S.ov.length = 0; S.afterOv = f; ovSync(); }
+
+  function nav(target) {
+    const to = String(target).replace(/^#?\/?/, "").split("?")[0] || "home";
+    settled(() => {
+      const i = S.trail.lastIndexOf(to);
+      if (to === topKey()) return route();
+      if (i > -1) { S.ours = true; history.go(i - (S.trail.length - 1)); }
+      else if (FORM.test(topKey() || "")) { S.swapTop = true; location.replace("#/" + to); }
+      else location.hash = "#/" + to;
+    });
+  }
+  function goBack(parent) {
+    settled(() => {
+      if (S.trail.length > 1) { S.ours = true; history.back(); }
+      else { S.swapTop = true; location.replace("#/" + (parent || "home")); }
+    });
+  }
+  const askLeave = () => confirmSheet("Leave without saving?", "What you've typed here will be lost.", "Leave", "red");
+  async function leaving(go) { if (unsaved()) { if (!(await askLeave())) return; S.dirty = false; $$("main .cl-row").forEach((x) => x.remove()); } go(); }
+
+  function onHash() {
+    if (S.skipHash) { S.skipHash = false; return; }
+    const key = keyNow(), i = S.trail.lastIndexOf(key), last = S.trail.length - 1;
+    if (i === last && i > -1) return;
+    if (i > -1 && !S.ours && !S.swapTop && unsaved()) {      // the phone's Back on a half-filled form
+      S.skipHash = true; history.go(last - i);
+      setTimeout(() => leaving(() => nav(key)), 60);
+      return;
+    }
+    if (S.ov.length) { S.ovIn = 0; S.ov.splice(0).reverse().forEach((o) => o.close()); }   // the screen changed under an open pop-up
+    let dir = "";
+    if (S.swapTop && last >= 0) { S.trail[last] = key; if (i > -1 && i < last) S.trail.length = last + 1; }
+    else if (i > -1) { S.trail.length = i + 1; dir = "back"; }
+    else S.trail.push(key);
+    S.ours = S.swapTop = false;
+    route(dir);
+  }
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#/"]');
+    if (!a || e.defaultPrevented) return;
+    e.preventDefault();
+    const to = a.getAttribute("href");
+    if (a.closest(".scrim")) nav(to); else leaving(() => nav(to));
+  });
+  document.addEventListener("input", (e) => { if (e.target.closest && e.target.closest("main")) S.dirty = true; }, true);
+  // the bottom bar steps aside while someone is typing, so it never covers the field
+  const typing = (e) => /^(INPUT|TEXTAREA)$/.test(e.target.tagName || "") && !/^(checkbox|radio|file|date|button)$/.test(e.target.type);
+  document.addEventListener("focusin", (e) => { if (typing(e) && matchMedia("(pointer: coarse)").matches) document.body.classList.add("kb-open"); });
+  document.addEventListener("focusout", () => setTimeout(() => { const el = document.activeElement; if (!el || !typing({ target: el })) document.body.classList.remove("kb-open"); }, 120));
+
   // ------------------------------------------------------------------ router
-  function route() {
+  function route(dir) {
     if (!S.boot) return;
+    if (!S.trail.length) S.trail.push(keyNow());
+    S.view++; S.dirty = false;
     document.body.classList.remove("has-paybar"); $$(".paybar").forEach((x) => x.remove());
-    $$(".scrim").forEach((s) => s.remove());
+    if (!S.ov.length) $$(".scrim:not(.closing)").forEach((s) => s.remove());
     let h = location.hash.replace(/^#\/?/, "");
     if (h.indexOf("?") > -1) { const q = h.split("?")[1]; h = h.split("?")[0]; if (/(^|&)ai=1/.test(q)) setTimeout(() => openAssistant(), 400); }
     const parts = (h || "home").split("/").map(decodeURIComponent);
@@ -1494,24 +2000,29 @@
     else if (depth > prev.depth) S.navDir = "fwd";
     else if (depth < prev.depth) S.navDir = "back";
     else S.navDir = "tab";
+    if (dir === "back") S.navDir = "back";
+    document.body.classList.toggle("chatting", a === "chat" && !!parts[1] && can("chat")); S.chatNow = null;
     S.lastRoute = { a, depth, key: parts.join("/") };
-    const deny = () => { location.hash = "#/home"; };
+    const deny = () => { here.hash = "#/home"; };
     switch (a) {
       case "home": return viewHome();
       case "expenses": if (!can("expenses")) return deny(); return b === "new" ? viewNewExpense() : viewExpenses();
-      case "approvals": if (!can("approve") && !can("expenses")) return deny(); return b != null && b !== "" ? viewApproval(b) : viewApprovals();
+      case "approvals": if (!can("approve") && !can("expenses")) return deny(); return viewApprovals();
+      case "approval": return b && c ? viewApproval(b, c) : deny();
+      case "alerts": return viewAlerts();
+      case "chat": if (!can("chat")) return deny(); return b ? viewTalk(b) : viewChats();
       case "hr": if (!can("hr")) return deny(); return b === "leave" ? viewLeave() : b === "advance" ? viewAdvance() : viewHR();
       case "sales":
         if (!can("sales")) return deny();
         if (b === "c" && c) return viewCustomer(c);
         if (b === "new" && c) return viewSell(c, parts[3]);
         if (b === "doc" && c && parts[3]) return viewSalesDoc(c, parts[3]);
-        if (b === "pay") return viewPayment(c);
+        if (b === "pay") return can("receipt") ? viewPayment(c) : deny();
         return viewSales();
       case "sell":
         if (!can("sales") || (b === "invoice" && !can("invoice")) || (b === "delivery" && !can("delivery"))) return deny();
         return viewSell(b, c);
-      case "dues": if (!can("sales")) return deny(); return b ? viewDue(b) : viewDues();
+      case "dues": if (!can("dues")) return deny(); return b ? viewDue(b) : viewDues();
       case "crm":
         if (!can("crm")) return deny();
         if (b === "stage" && c) return viewStage(c);
@@ -1537,7 +2048,7 @@
 
   // ------------------------------------------------------------------ start
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.deferredInstall = e; if ((location.hash || "#/home").startsWith("#/home")) route(); });
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", onHash);
   // ------------------------------------------------------------------ banking-style session expiry
   // Signed out when: the app is closed · it stays in the background too long · no use for the
   // idle limit (with a 30-second warning) · the session reaches its maximum age. The server
@@ -1597,7 +2108,7 @@
         try { const i = await call("session.ping", {}, true); if (i) S.boot.session = i; } catch (e) { /* call() handles expiry */ }
       };
       el.querySelector("#exp-out").onclick = () => { clearInterval(timer); signOutTo("manual"); };
-    });
+    }, true);
     S.closeWarn = () => { clearInterval(timer); S.warnOpen = false; close(); };
   }
   setInterval(() => {
@@ -1640,8 +2151,9 @@
     }
     const enter = () => {
       route();
-      mountFab();
       if (can("approve") || can("expenses")) loadApprovals().then(refreshBadges).catch(() => {});
+      pollAlerts(true); clearInterval(S.pollTimer); S.pollTimer = setInterval(pollAlerts, 30000);
+      if (pushOk() && Notification.permission === "granted") pushSub().then((s) => s && savePush(s)).catch(() => {});   // this phone now belongs to whoever is signed in
     };
     S.lastActive = Date.now();
     S.sessStart = Date.now() - Math.max(0, ((S.boot.session && S.boot.session.max_seconds) || 3600) - ((S.boot.session && S.boot.session.expires_in) || 3600)) * 1000;
@@ -1649,6 +2161,7 @@
   }
 
   if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.chat) { pollAlerts(); if (S.chatNow) S.chatNow(); } if (e.data && typeof e.data.go === "string" && e.data.go.indexOf("/m#/") === 0) { leaving(() => nav(e.data.go.slice(2))); pollAlerts(); } });
     navigator.serviceWorker.register("/api/method/aqiq_mobile.api.service_worker", { scope: "/m" }).catch(() => {});
   }
   start();

@@ -1,0 +1,137 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 14:10:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "activity_name",
+  "unit",
+  "department",
+  "cb1",
+  "source",
+  "disabled",
+  "sb1",
+  "description"
+ ],
+ "fields": [
+  {
+   "fieldname": "activity_name",
+   "fieldtype": "Data",
+   "label": "Activity",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "unit",
+   "fieldtype": "Select",
+   "label": "Measured in",
+   "options": "Number\nAmount",
+   "default": "Number",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Number: calls, emails, visits. Amount: money, such as collections."
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Only for department",
+   "options": "Department",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Leave blank if everyone may choose it."
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Achievement is counted from",
+   "options": "Daily Activity Sheet\nVisits checked in on Aqiq Pulse\nLeads added\nQuotations submitted\nCustomer payments received",
+   "default": "Daily Activity Sheet",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Daily Activity Sheet: staff type the quantity. The others are counted by ERPNext, so staff don't type them. Customer payments are credited to the customer's Account Manager."
+  },
+  {
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "sb1",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "What counts as done"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-22 14:10:00.000000",
+ "modified_by": "Administrator",
+ "module": "Aqiq Mobile",
+ "name": "Staff Activity",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1,
+   "select": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "report": 1,
+   "select": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "field:activity_name",
+ "allow_rename": 1,
+ "naming_rule": "By fieldname",
+ "title_field": "activity_name",
+ "search_fields": "unit,department",
+ "track_changes": 1
+}

@@ -1,12 +1,14 @@
 /* Aqiq Pulse service worker: caches the app's static files so it opens fast,
    and shows a friendly page when the phone is offline. Data is always live. */
-const CACHE = "aqiq-pulse-v4.0.1";
+const CACHE = "aqiq-pulse-v4.6.0";
 const SHELL = [
   "/assets/aqiq_mobile/css/mobile.css",
   "/assets/aqiq_mobile/js/mobile.js",
   "/assets/aqiq_mobile/icons/icon-192.png",
   "/assets/aqiq_mobile/icons/aqiq-pulse-mark-animated.svg",
   "/assets/aqiq_mobile/icons/aqiq-pulse-mark.svg",
+  "/assets/aqiq_mobile/icons/baraza-mark.svg",
+  "/assets/aqiq_mobile/icons/baraza-small.svg",
   "/assets/aqiq_mobile/manifest.json",
 ];
 const OFFLINE = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title>
@@ -42,4 +44,32 @@ self.addEventListener("fetch", (e) => {
       }).catch(() => caches.match(url.pathname))
     );
   }
+});
+
+// Alerts: shown even when the app is closed. Tapping one opens that document (after signing in).
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data.json(); } catch (x) { /* show a general alert */ }
+  const talk = /^chat-/.test(d.tag || "");   // team chat carries its own mark
+  const jobs = [self.registration.showNotification(d.title || "Aqiq Pulse", {
+    body: d.body || "You have a new alert.", tag: d.tag || "aqiq", renotify: true, data: { url: d.url || "/m#/alerts" },
+    icon: `/assets/aqiq_mobile/icons/${talk ? "baraza-192" : "icon-192"}.png?v=4.6.0`, badge: `/assets/aqiq_mobile/icons/${talk ? "baraza-badge-96" : "badge-96"}.png?v=4.6.0`,
+  })];
+  // a chat message while the app is open in front: the app shows it, so don't leave a phone alert behind
+  if (/^chat-/.test(d.tag || "")) jobs[0] = jobs[0].then(() => self.clients.matchAll({ type: "window", includeUncontrolled: true })).then((all) => {
+    all.forEach((c) => c.postMessage({ chat: 1 }));
+    if (all.some((c) => c.visibilityState === "visible")) return self.registration.getNotifications({ tag: d.tag }).then((n) => n.forEach((y) => y.close()));
+  });
+  if (self.navigator.setAppBadge && d.count) jobs.push(self.navigator.setAppBadge(d.count).catch(() => {}));
+  e.waitUntil(Promise.all(jobs));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  let url = (e.notification.data || {}).url || "/m#/alerts";
+  if (url.indexOf("/m#/") !== 0) url = "/m#/alerts";
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((all) => {
+    const c = all.find((x) => new URL(x.url).pathname === "/m");
+    if (c) { c.postMessage({ go: url }); return c.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

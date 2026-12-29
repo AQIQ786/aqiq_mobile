@@ -9,6 +9,8 @@ POS sale (pos.py), which the cashier posts at once.
 import base64
 import json
 
+import re
+
 import frappe
 from frappe import _
 
@@ -139,7 +141,7 @@ def _bio_status():
 
 @frappe.whitelist()
 def boot():
-	from aqiq_mobile import crm, pos, selling, session
+	from aqiq_mobile import chat, crm, pos, selling, session
 
 	session.check()  # fresh sign-in + idle / max-age limits
 	user = frappe.session.user
@@ -171,10 +173,16 @@ def boot():
 			"hr": bool(emp),
 			"crm": bool(roles & SALES_ROLES) and frappe.has_permission("Lead", "read"),
 			"team": bool(roles & crm.TEAM_ROLES),
+			"dues": bool(roles & SALES_ROLES) and bool(frappe.has_permission("Sales Invoice", "read")),
+			"quote": bool(roles & SALES_ROLES) and bool(frappe.has_permission("Quotation", "create")),
+			"order": bool(roles & SALES_ROLES) and bool(frappe.has_permission("Sales Order", "create")),
+			"receipt": bool(roles & SALES_ROLES) and bool(frappe.has_permission("Payment Entry", "create")),
 			"invoice": bool(roles & SALES_ROLES) and frappe.has_permission("Sales Invoice", "create"),
 			"delivery": bool(roles & SALES_ROLES) and frappe.has_permission("Delivery Note", "create"),
 			"pos": pos.allowed(),
+			"chat": chat.allowed(),
 		},
+		"chat_name": chat.title(),
 	}
 
 
@@ -284,6 +292,33 @@ def dashboard():
 # --------------------------------------------------------------------------- approvals
 
 
+def is_resubmit(action):
+	"""Sending a document for approval, as opposed to deciding on it."""
+	return bool(re.match(r"\s*(re-?)?(submit|send|request)\b", action or "", re.I))
+
+
+def _cancels(workflow, transition):
+	return any(s.state == transition.next_state and str(s.doc_status) == "2" for s in workflow.states)
+
+
+def pending_actions(doc):
+	"""What the current user is being asked to decide on this document. Being allowed to cancel
+	something already approved is not a pending approval. A document sent back waits for whoever
+	raised it, not for everyone who could resubmit it."""
+	from frappe.model.workflow import get_transitions, get_workflow_name
+
+	from aqiq_mobile import selling
+
+	name = get_workflow_name(doc.doctype)
+	if not name:
+		return ["Approve"] if doc.doctype in selling.SALES_DOCS and doc.docstatus == 0 and selling.can_approve(doc.doctype) else []
+	workflow = frappe.get_cached_doc("Workflow", name)
+	actions = list(dict.fromkeys(t.action for t in get_transitions(doc, workflow) if t.action and not _cancels(workflow, t)))
+	if actions and all(is_resubmit(a) for a in actions) and doc.owner != frappe.session.user:
+		return []
+	return actions
+
+
 def _summary(doc, state_field, actions):
 	amount = doc.get("grand_total") or doc.get("total_debit") or doc.get("paid_amount") or doc.get(
 		"advance_amount"
@@ -329,15 +364,13 @@ def _summary(doc, state_field, actions):
 
 
 def _pending(limit=100):
-	from frappe.model.workflow import get_transitions
-
 	roles = _roles()
 	out = []
 	for wf in frappe.get_all(
 		"Workflow", filters={"is_active": 1}, fields=["name", "document_type", "workflow_state_field"]
 	):
 		wfdoc = frappe.get_cached_doc("Workflow", wf.name)
-		states = sorted({t.state for t in wfdoc.transitions if t.allowed in roles})
+		states = sorted({t.state for t in wfdoc.transitions if t.allowed in roles and not _cancels(wfdoc, t)})
 		if not states:
 			continue
 		try:
@@ -353,12 +386,13 @@ def _pending(limit=100):
 		for name in names:
 			doc = frappe.get_doc(wf.document_type, name)
 			try:
-				actions = [t.get("action") for t in get_transitions(doc, wfdoc)]
+				actions = pending_actions(doc)
 			except Exception:
 				continue
-			actions = list(dict.fromkeys(a for a in actions if a))
 			if actions:
-				out.append(_summary(doc, wf.workflow_state_field, actions))
+				row = _summary(doc, wf.workflow_state_field, actions)
+				row["mine"] = all(is_resubmit(a) for a in actions)
+				out.append(row)
 	from aqiq_mobile import selling
 
 	out.extend(selling.pending_drafts())  # draft quotations, orders, invoices and delivery notes for a manager
@@ -369,6 +403,48 @@ def _pending(limit=100):
 def approvals():
 	_guard()
 	return _pending()
+
+
+@frappe.whitelist()
+def approval(doctype, name):
+	"""One document, opened from the list or from an alert, with whatever I can still do to it."""
+	_guard()
+	from frappe.model.workflow import get_workflow_name
+
+	from aqiq_mobile import selling
+
+	workflow = get_workflow_name(doctype)
+	if not workflow and doctype not in (*selling.SALES_DOCS, "Purchase Invoice", "Payment Entry"):
+		frappe.throw(_("This can't be opened here."))
+	doc = frappe.get_doc(doctype, name)
+	doc.check_permission("read")
+	field = frappe.db.get_value("Workflow", workflow, "workflow_state_field") if workflow else "status"
+	row = _summary(doc, field, pending_actions(doc))
+	if not workflow:
+		row["state"] = _("Draft") if doc.docstatus == 0 else _("Approved") if doc.docstatus == 1 else _("Cancelled")
+	return row
+
+
+@frappe.whitelist()
+def today():
+	"""What Home reminds a person about: a visit left open, or no check-in yet on a working day."""
+	_guard()
+	from frappe.utils import getdate
+
+	user, out = frappe.session.user, {"visit": None, "checked_in": None}
+	from aqiq_mobile import chat
+
+	out["chat_from"] = chat.waiting()[1]
+	out["visit"] = frappe.db.get_value("Aqiq Pulse Visit", {"user": user, "check_out": ["is", "not set"]}, "party_name")
+	emp = _employee()
+	if emp:
+		from aqiq_mobile.daily_activity import _working_days
+
+		row = frappe.db.get_value("Employee", emp.name, ["name", "company", "holiday_list", "date_of_joining"], as_dict=True)
+		day = getdate(nowdate())
+		if _working_days(row, day, day):
+			out["checked_in"] = bool(frappe.db.exists("Employee Checkin", {"employee": emp.name, "time": [">=", f"{day} 00:00:00"]}))
+	return out
 
 
 @frappe.whitelist(methods=["POST"])
@@ -676,6 +752,8 @@ def sales_home():
 		c["outstanding"] = outstanding.get(c.name, 0)
 	recent = []
 	for dt in ("Quotation", "Sales Order"):
+		if not frappe.has_permission(dt, "read"):
+			continue
 		party_field = "party_name" if dt == "Quotation" else "customer"
 		for r in frappe.get_list(
 			dt,
@@ -689,12 +767,17 @@ def sales_home():
 	return {"customers": customers, "recent": recent[:12]}
 
 
+def _list_if_allowed(doctype, **kw):
+	"""get_list, but empty instead of an error when the user has no access to that list."""
+	return frappe.get_list(doctype, **kw) if frappe.has_permission(doctype, "read") else []
+
+
 @frappe.whitelist()
 def sales_options():
 	_guard()
 	_require(SALES_ROLES)
 	company = _company()
-	items = frappe.get_list(
+	items = _list_if_allowed(
 		"Item",
 		filters={"is_sales_item": 1, "disabled": 0},
 		fields=["name", "item_name", "stock_uom"],
@@ -726,21 +809,30 @@ def customer_detail(customer):
 	_require(SALES_ROLES)
 	c = frappe.get_doc("Customer", customer)
 	c.check_permission("read")
-	invoices = frappe.get_list(
-		"Sales Invoice",
-		filters={"customer": customer, "docstatus": 1},
-		fields=["name", "posting_date", "due_date", "grand_total", "outstanding_amount", "currency"],
-		order_by="posting_date desc",
-		limit_page_length=20,
-	)
-	payments = frappe.get_list(
+	fields = ["name", "posting_date", "due_date", "grand_total", "outstanding_amount", "currency"]
+	base = {"customer": customer, "docstatus": 1}
+	invoices = _list_if_allowed("Sales Invoice", filters=base, fields=fields, order_by="posting_date desc", limit_page_length=20)
+	# Older unpaid invoices must still be there to receive money against.
+	seen = {i.name for i in invoices}
+	invoices += [
+		i
+		for i in _list_if_allowed(
+			"Sales Invoice",
+			filters={**base, "outstanding_amount": [">", 0]},
+			fields=fields,
+			order_by="posting_date desc",
+			limit_page_length=200,
+		)
+		if i.name not in seen
+	]
+	payments = _list_if_allowed(
 		"Payment Entry",
 		filters={"party_type": "Customer", "party": customer, "docstatus": ["<", 2]},
 		fields=["name", "posting_date", "paid_amount", "paid_to_account_currency as currency", "reference_no", "docstatus", "unallocated_amount"],
 		order_by="posting_date desc",
 		limit_page_length=10,
 	)
-	orders = frappe.get_list(
+	orders = _list_if_allowed(
 		"Sales Order",
 		filters={"customer": customer, "docstatus": ["<", 2]},
 		fields=["name", "transaction_date", "grand_total", "per_billed", "status", "currency"],
@@ -864,6 +956,7 @@ def record_payment(data):
 	if d.remarks:
 		_set_if_field(doc, "custom_remarks", 1)
 		doc.remarks = d.remarks
+	doc.setup_party_account_field()  # ERPNext 16 reads party_account in set_missing_values
 	doc.run_method("set_missing_values")
 	doc.insert()
 	if d.file_data:

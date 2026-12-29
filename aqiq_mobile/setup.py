@@ -6,11 +6,41 @@ AI_ROLE = "Jawhar AI User"
 def after_install():
 	ensure_roles()
 	ensure_fields()
+	ensure_push_keys()
+	ensure_activities()
+	ensure_chat()
 
 
 def after_migrate():
 	ensure_roles()
 	ensure_fields()
+	ensure_push_keys()
+	ensure_activities()
+	ensure_chat()
+
+
+def ensure_chat():
+	"""Team chat groups, when Raven is installed. A problem here must never stop an update."""
+	from aqiq_mobile import chat
+
+	try:
+		frappe.db.savepoint("aqiq_chat")
+		chat.setup_groups()
+	except Exception:
+		frappe.db.rollback(save_point="aqiq_chat")
+		frappe.log_error(title="Aqiq Pulse: chat groups not made")
+
+
+def ensure_activities():
+	from aqiq_mobile import daily_activity
+
+	daily_activity.seed_activities()
+
+
+def ensure_push_keys():
+	from aqiq_mobile import webpush
+
+	webpush.ensure_keys()
 
 
 def ensure_roles():

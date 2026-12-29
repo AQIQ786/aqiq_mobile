@@ -75,9 +75,10 @@ def _expire(reason):
 	frappe.throw(_("SESSION_EXPIRED"), SessionExpired, title=reason)
 
 
-def check():
+def check(touch=True):
 	"""Call at the start of every Aqiq Pulse request. Starts the app session on the first
-	request after a fresh sign-in; afterwards enforces the idle and maximum limits."""
+	request after a fresh sign-in; afterwards enforces the idle and maximum limits.
+	touch=False checks the limits without counting as activity."""
 	if frappe.session.user == "Guest":
 		frappe.throw(_("SESSION_EXPIRED"), SessionExpired)
 	now = time.time()
@@ -97,6 +98,9 @@ def check():
 		_expire("Signed out after inactivity")
 	elif now - float(data["start"]) > lim["max"]:
 		_expire("Session time limit reached")
+	frappe.flags.aqiq_app = True
+	if not touch and data["last"] != now:
+		return
 	data["last"] = now
 	frappe.cache.set_value(_key(), data, expires_in_sec=lim["max"] + 120)
 

@@ -21,6 +21,8 @@ The one exception is a **POS sale**, which the cashier posts at once.
 
 ## Install (on the ERPNext server)
 
+For the v4.6.0 update with Baraza, follow **SERVER-SETUP.md** in this folder.
+
 Run these from the `frappe-bench` folder:
 
 ```bash
@@ -60,7 +62,7 @@ The app then opens full-screen from the home screen with the Aqiq icon.
 
 ## Jawhar: the AI assistant
 
-The glowing button at the bottom right opens **Jawhar**. Users can **type, speak (microphone), or snap a receipt**, for example:
+Tap the jewel (**Menu**), then **Ask Jawhar**. Users can **type, speak (microphone), or snap a receipt**, for example:
 - "How much cash do we have?"
 - "What's waiting for my approval?"
 - "Record KES 650 transport paid from petty cash"
@@ -85,7 +87,7 @@ The role only decides who can *talk to* Jawhar. What Jawhar can then show or do 
 - Every confirmed action leaves a comment on the document: "Created/updated from Aqiq Pulse by … using the Jawhar AI assistant".
 - The API key is stored only on the server. There's a per-user hourly limit, 60 messages by default.
 
-**Switching it on** (this needs an Anthropic API key. It's pay-as-you-go and separate from any Claude.ai subscription.)
+**Switching it on** (this needs an Anthropic API key. Usage is billed in the Claude Console, not on the Claude chat plan. Max, Ultra and Team plans include monthly API credits that can be claimed for it.)
 1. Create a key at **platform.claude.com**, and set a monthly spend limit there.
 2. On the server:
    ```bash
@@ -125,6 +127,48 @@ With the policy on, each user must set up their phone the first time they open t
 Works on Android (Chrome) and iPhone (Safari on iOS 16 or later). Older phones that don't support it can't use the app while the policy is on.
 
 The biometric lock protects the app on the phone. The ERPNext login itself still uses the password, plus two-factor login (OTP) if you switch it on in System Settings.
+
+## Daily activity sheets (ERPNext screens)
+
+| Record | What it is for |
+|---|---|
+| **Staff Activity** | The list staff choose from. Each is a number (calls, emails) or an amount (collections), for everyone or one department. ERPNext can also count some by itself: visits, leads, quotations, customer payments. |
+| **Activity Target** | Targets per day or per month, for an employee, a designation or a department. |
+| **Daily Activity Sheet** | One per person per day. Shows the % achieved while it is being filled in, and keeps it when submitted. |
+
+- Staff fill in and see only their own sheet. Managers also read the sheets of everyone below them (*Reports To* on the employee). HR and System Managers see all, and can fill in or cancel one for someone else.
+- Each person needs an Employee record with their **User ID**, and the *Employee* role.
+- "Customer payments received" credits the customer's **Account Manager**, from submitted Payment Entries.
+- Reports: **Activity Achievement** (day or month) and **Daily Sheets Not Filled**. Holidays and approved leave are left out.
+
+## Baraza (team chat)
+
+Chat between staff inside Aqiq Pulse. The free Frappe app **Raven** keeps the messages, groups and access rules, so the same conversations also show at `/raven` on a computer. Without Raven, the app works as before and Baraza doesn't show.
+
+**Switching it on**
+```bash
+bench get-app --branch main https://github.com/frappe/raven
+bench --site aqiqsolutions.aqiq.net install-app raven
+bench --site aqiqsolutions.aqiq.net migrate      # makes the groups from the employee list
+bench restart
+```
+- Every active employee with a User ID gets the *Raven User* role and joins **Everyone**. A department with two or more of them gets its own group. Later changes follow the Employee record: new staff join, movers change group, leavers are taken out.
+- Taking the *Raven User* role away from someone is respected afterwards. So is archiving a group. To manage groups by hand: `set-config aqiq_chat_manual_groups 1`.
+- To rename it: `bench --site <site> set-config aqiq_chat_name "Majlis"`.
+- Phone alerts say who wrote and where, never what was said.
+- Only members can read a conversation, System Managers included. Anyone with access to the database itself can still read it.
+- On the phone: text, photos, files, replies, delete own message, share a document. Voice notes can be played. Polls, threads and making groups are on the computer.
+
+## Alerts
+
+- **Needs your approval:** goes to everyone who can approve the document, except whoever sent it. It disappears once the document is decided.
+- **Approved / Under Review / Rejected:** goes to the person who raised the document, unless they decided it themselves.
+
+This covers every document with an active workflow, and draft quotations, orders, invoices and delivery notes, whether the change was made in the app or on the desk. Alerts also show under the bell in ERPNext.
+
+**On the phone:** each person taps the bell, then **Turn on alerts**. Alerts then arrive even when the app is closed. The lock screen shows the document number and who sent it, but no amounts or customer names. iPhone needs iOS 16.4 or later, with the app opened from the Home Screen.
+
+**On the server:** the site must use HTTPS, background workers must be running (`bench doctor`), and the server must be able to reach `fcm.googleapis.com`, `web.push.apple.com` and `updates.push.services.mozilla.com`. The site's signing key is made on migrate and kept in *Aqiq Pulse Push Keys*; if it is deleted, everyone has to turn alerts on again.
 
 ## Automatic sign-out (like a banking app)
 
@@ -235,6 +279,50 @@ aqiq_mobile/
 bench --site aqiqsolutions.aqiq.net uninstall-app aqiq_mobile
 bench remove-app aqiq_mobile
 ```
+
+## Changes in 4.6.0
+- Baraza has its own logo: people sitting together inside a speech bubble cut like an agate. It is on the bottom bar, the Baraza screens, groups, phone alerts and the "Talk about this" buttons.
+- A Baraza card on Home shows how many messages are new and who they are from.
+- A short welcome the first time someone opens Baraza.
+
+## Changes in 4.5.0
+- **Baraza**, team chat for all employees (needs Raven).
+- "Talk about this in Baraza" on invoices, orders, quotations, delivery notes, expenses, receipts and customers.
+- Baraza takes the last place on the bottom bar. "Me" is under My work on Home and in the Menu.
+- Fixed: the page shrank a little while typing in a form (4.4.0).
+
+## Changes in 4.4.0
+- **Back on every screen** except Home. It returns to the screen you came from, never to a form already sent. The phone's own Back button does the same, and closes a pop-up before leaving a screen.
+- A half-filled form asks before it is thrown away.
+- Expenses, receipts and photos open inside the app. Before, they opened full ERPNext and signed the person out.
+- New bottom bar: two-tone icons, a heartbeat line above the current screen, and the jewel in the middle as **Menu**. The Menu lists everything with a short explanation, can be searched (also in Kiswahili, or by customer name) and holds Jawhar, who no longer floats over the screen.
+- Home starts with what needs you: approvals, an open visit, no check-in yet.
+- A four-step guide the first time, text size (Normal, Large, Largest) and plainer wording. Both are under your initials.
+- A slow answer no longer covers the screen you moved to.
+
+## Changes in 4.3.1
+- **Daily Activity** tile on the ERPNext home screen, for staff with an employee record and for HR.
+- Adding a sheet when today's is already started opens that one.
+
+## Changes in 4.3.0
+- Daily activity sheets with targets and % achieved, on the ERPNext screens. The phone app is unchanged.
+
+## Changes in 4.2.1
+- Visits show under Connections on the Lead and Customer pages in ERPNext. Sales Users can open only their own; the number shown counts everyone's.
+
+## Changes in 4.2.0
+- Home is grouped by category: Sell, Customers and visits, Money and approvals, My work. Each person sees only what they may use.
+- Dues, Record receipt, Quotation and Sales order show only to people whose ERPNext role allows them.
+- Sales order, Record receipt, Delivery note, Till today and Team visits are now on Home, not only under All features.
+
+## Changes in 4.1.0
+- Approvals: approved documents no longer appear in the list or the count
+- Alerts: approvers are told when something needs them, and the person who raised it is told the result
+- An alert opens the document itself
+- Record a receipt and New expense: customers and suppliers now open in a list you can search. Before, they relied on the browser's own suggestions, which many phones don't show.
+- People with accounts access but no access to quotations can open Sales and record receipts.
+- Fixed: saving a receipt failed on ERPNext 16.
+- Record a receipt offers every unpaid invoice of the customer, not only those among the latest 20.
 
 ## Changes in 4.0.1
 - Module squares are outlined in the dark red of the logo

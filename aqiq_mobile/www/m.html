@@ -47,6 +47,8 @@
 (function () {
   var f = document.getElementById("signin"), u = document.getElementById("usr"), p = document.getElementById("pwd"),
       go = document.getElementById("go"), err = document.getElementById("err"), eye = document.getElementById("eye");
+  // carry on to the document an alert pointed to
+  function enter() { var h = location.hash; location.replace(/^#\/[\w%\/.\-~]+$/.test(h) ? "/m?in=" + Date.now() + h : "/m"); }
   function check() { go.disabled = !(u.value.trim() && p.value); }
   u.addEventListener("input", check); p.addEventListener("input", check);
   eye.addEventListener("click", function () { p.type = p.type === "password" ? "text" : "password"; });
@@ -58,7 +60,7 @@
       body: JSON.stringify({ usr: u.value.trim(), pwd: p.value }) })
     .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
     .then(function (x) {
-      if (x.ok && (x.d.message === "Logged In" || x.d.home_page || x.d.full_name)) { location.replace("/m"); return; }
+      if (x.ok && (x.d.message === "Logged In" || x.d.home_page || x.d.full_name)) { enter(); return; }
       if (x.d && (x.d.verification || x.d.tmp_id)) { location.replace("/login?redirect-to=/m"); return; }   // two-factor: use the standard page
       throw new Error((x.d && (x.d.message || x.d.exc_type)) || "Sign in failed");
     })
@@ -93,7 +95,7 @@
           allowCredentials: o.allowCredentials.map(function (c) { return { type: "public-key", id: unb64u(c.id) }; }) } });
       }).then(function (a) {
         return post("login_verify", { user: who, assertion: JSON.stringify({ id: a.id, clientDataJSON: b64u(a.response.clientDataJSON), authenticatorData: b64u(a.response.authenticatorData), signature: b64u(a.response.signature) }) });
-      }).then(function () { location.replace("/m"); })
+      }).then(enter)
       .catch(function (ex) { var m = String(ex && ex.message || ex); if (/NotAllowed|abort|cancel/i.test(m)) m = "Fingerprint / face check was cancelled. Try again or use your password.";
         err.textContent = m; err.className = "err on"; fp.disabled = false; });
     });
